@@ -52,6 +52,7 @@
 #include "i2c.h"
 #include "versaclock.h"
 #include "bandplan.h"
+#include "waterfall.h"
 
 #define F_MIN 550000u
 #define F_MAX 30000000u
@@ -209,6 +210,8 @@ static const setting_t set_nr = {0, 1, "NR:", NULL, onoff_names, onoff_names_ru,
 static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL, NULL, &nr_level, 1, ST_OWN};
 /* Own: band label on the main screen; AUTO MODE = mode by band plan segment (bandplan.c). */
 static const setting_t set_band_label = {0, 1, "BAND LABEL:", NULL, onoff_names, onoff_names_ru, &band_label, 1, ST_OWN};
+/* Own: waterfall (2D spectrum history) in BIG SCOPE (waterfall.c). */
+static const setting_t set_waterfall = {0, 1, "WATERFALL:", NULL, onoff_names, onoff_names_ru, &waterfall, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
 /* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
 static const char *const band_push_names[] = {"BAND", "CURSOR"};
@@ -2057,6 +2060,7 @@ static const mitem_t mi_disp[] = {
     {L("SCOPE ZOOM", "МАСШТАБ"), MI_SET, &set_zoom},
     {L("CONTRAST", "КОНТРАСТ"), MI_SET, &set_contrast},
     {L("BAND LABEL", "МЕТКА ДИАП."), MI_SET, &set_band_label},
+    {L("WATERFALL", "ВОДОПАД"), MI_SET, &set_waterfall},
 };
 static const mcat_t cat_disp = MCAT("DISPLAY", "ЭКРАН", mi_disp);
 
@@ -3314,8 +3318,15 @@ static void draw(void)
             /* Own: S-meter in BIG SCOPE too (above the spectrum at y 31; drops to y 42 whenever
              * line 2 is taken by a popup, CW decoder, RIT or MEMO tag). */
             bool line2 = (popup_until && now < popup_until) || cwd || rit || sending || memory_mode();
-            draw_smeter_at(line2 ? 42 : 31);
-            draw_scope(63, line2 ? 15 : 26);
+            if (waterfall && !line2) {
+                /* Own: waterfall takes the 16-row strip under the scope, S-meter at y 31. */
+                draw_smeter_at(31);
+                draw_scope(47, 10);
+                waterfall_draw(48, 16);
+            } else {
+                draw_smeter_at(line2 ? 42 : 31);
+                draw_scope(63, line2 ? 15 : 26);
+            }
         } else {
             if (disp_mode == 0)
                 draw_smeter();
@@ -3646,6 +3657,8 @@ void radio_poll(void)
     float mlo, mhi;
     meter_band(&mlo, &mhi);
     bool fresh = spectrum_poll(cur()->mode, disp_mode, cur()->flags & 1, scope_zoom / 10.0f, txing, mlo, mhi);
+    if (fresh)
+        waterfall_poll(now);
     squelch_poll(fresh, now);
     cwdec_poll(now);
     if (dirty || (fresh && now - last_draw >= 40) || now - last_draw >= 200) {

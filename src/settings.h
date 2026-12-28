@@ -166,6 +166,8 @@ extern uint8_t band_region;
 #define BEACON_PAUSE_MAX 600
 extern uint8_t beacon_msg;
 extern int16_t beacon_pause;
+/* Own: waterfall (2D spectrum history) in BIG SCOPE, 0 off / 1 on (own block v24). */
+extern uint8_t waterfall;
 
 /* Own: soft keys, a set of 6 pages x 4 keys per mode group, own EEPROM block at 0x1E00. The numbers
  * are stored: append only. */

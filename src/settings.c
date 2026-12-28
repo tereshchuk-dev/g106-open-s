@@ -160,6 +160,7 @@ int settings_save_param2(void)
 #define OWN_MAGICL  0x4C504F47u     /* "GOPL": v21, 64 bytes, CRC over 15 words (+ band plan region in word 12) */
 #define OWN_MAGICM  0x4D504F47u     /* "GOPM": v22, 64 bytes, CRC over 15 words (+ beacon in word 12) */
 #define OWN_MAGICO  0x4F504F47u     /* "GOPO": v23, 64 bytes, CRC over 15 words (+ S-METER CAL in word 13); "GOPN" = v1 */
+#define OWN_MAGICP  0x50504F47u     /* "GOPP": v24, 64 bytes, CRC over 15 words (+ WATERFALL in the former pad23) */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
@@ -199,7 +200,8 @@ typedef struct {
     uint8_t beacon_msg;         /* v22: beacon message 0..5 */
     uint16_t beacon_pause;      /* v22: beacon pause, s */
     int16_t smeter_cal;         /* v23: S-meter correction, dB (v12..v22: 0) */
-    uint8_t pad23[2];
+    uint8_t waterfall;          /* v24: waterfall in BIG SCOPE 0 off / 1 on (v12..v23: pad, 0) */
+    uint8_t pad24;
     uint32_t rsv;               /* free for later versions, 0 */
     uint32_t crc;               /* v12+: word 15 */
 } own_block_t;
@@ -238,6 +240,7 @@ uint8_t tune_push;
 uint8_t band_region;
 uint8_t beacon_msg;
 int16_t beacon_pause;
+uint8_t waterfall;
 
 /* Soft-key sets, own EEPROM block at 0x1E00: magic, function numbers, CRC over 19 words. */
 #define EE_KEYS    0x1E00
@@ -350,6 +353,7 @@ static void own_defaults(void)
     band_region = 0;
     beacon_msg = 0;
     beacon_pause = 30;
+    waterfall = 0;
 }
 
 /* Stored code of each NFM_DEV_*: 0 / 1 were 2.5 / 5 kHz before the steps between them came. */
@@ -357,13 +361,13 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICO, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICP, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
                        nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev_code[nfm_dev],
                        band_label, auto_mode, step_dot, cessb_level, band_push, tune_push,
-                       band_region, beacon_msg, (uint16_t)beacon_pause, smeter_cal, {0, 0}, 0, 0};
+                       band_region, beacon_msg, (uint16_t)beacon_pause, smeter_cal, waterfall, 0, 0, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
 }
@@ -520,7 +524,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v23 = own.magic == OWN_MAGICO && crc_words(&own, 15) == ow[15];
+        bool v24 = own.magic == OWN_MAGICP && crc_words(&own, 15) == ow[15];
+        bool v23 = v24 || (own.magic == OWN_MAGICO && crc_words(&own, 15) == ow[15]);
         bool v22 = v23 || (own.magic == OWN_MAGICM && crc_words(&own, 15) == ow[15]);
         bool v21 = v22 || (own.magic == OWN_MAGICL && crc_words(&own, 15) == ow[15]);
         bool v20 = v21 || (own.magic == OWN_MAGICK && crc_words(&own, 15) == ow[15]);
@@ -623,6 +628,8 @@ int settings_load(void)
             ssb_sql = ssb_sql + 5 > 30 ? 30 : ssb_sql + 5;
         if (v23)
             smeter_cal = own.smeter_cal >= -SMETER_CAL_MAX && own.smeter_cal <= SMETER_CAL_MAX ? own.smeter_cal : 0;
+        if (v24)
+            waterfall = own.waterfall & 1;
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;
