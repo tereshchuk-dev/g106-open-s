@@ -1,8 +1,10 @@
-# G106 open firmware
+# G106 OPEN S — форк прошивки g106 open
 
 [![Build firmware](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml/badge.svg)](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml)
 
 [English](README.md) | **Русский**
+
+Форк прошивки [g106-open](https://github.com/He-no3opbc9l/g106-open) (v1.0.0) со своими доработками: водопад, метка центра, сканирование каналов памяти, ручной режектор, шумоподавитель импульсных помех, экран АЦП, диапазон СИ-БИ (40 каналов CEPT), зоны band plan в метке диапазона (CW/DIG/LSB/USB).
 
 💬 [Чат в Telegram](https://t.me/xg_open) · ⚡ [Установка прошивки через браузер](https://he-no3opbc9l.github.io/xg-flasher)
 
@@ -120,7 +122,7 @@ XG**: шьётся так же, как официальное обновлени
 [Releases](https://github.com/He-no3opbc9l/g106-open/releases), каждый коммит — в
 [Actions](https://github.com/He-no3opbc9l/g106-open/actions) (artifacts). В zip
 релиза лежат образы; файл
-`g106_open-<версия>.xgf` шьётся как официальное обновление (см. [Прошивка](#прошивка)), `.bin` —
+`g106_open_s.xgf` шьётся как официальное обновление (см. [Прошивка](#прошивка)), `.bin` —
 для SWD. Проще всего — [веб-прошивальщиком](https://he-no3opbc9l.github.io/xg-flasher/): он сам показывает список релизов.
 
 ## Сборка
@@ -138,7 +140,7 @@ make
 оригинальные шрифты и иконки (`tools/extract_stock_gfx.py`), так что стоковой графики в исходниках
 нет.
 
-Результат: `build/g106_open.elf`, `.bin` (сырой образ для `0x08020000`) и `.xgf` (зашифрованный
+Результат: `build/g106_open_s.elf`, `.bin` (сырой образ для `0x08020000`) и `.xgf` (зашифрованный
 образ для загрузчика). `make stock` дополнительно делает `stock/G106Fw-V1.4b01.bin` (расшифрованное
 стоковое приложение) и `stock/G106Fw-V1.4b01.txall.bin` (сток без ограничения передачи по
 диапазонам).

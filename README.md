@@ -1,8 +1,10 @@
-# G106 open firmware
+# G106 OPEN S — fork of g106 open firmware
 
 [![Build firmware](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml/badge.svg)](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml)
 
 **English** | [Русский](README.ru.md)
+
+Fork of the [g106-open firmware](https://github.com/He-no3opbc9l/g106-open) (v1.0.0) with own additions: waterfall, centre marker, memory channel scan, manual notch, impulse noise blanker, ADC screen, CB (Citizens Band) band with the 40 CEPT channels, band-plan zone labels (CW/DIG/LSB/USB).
 
 💬 [Telegram chat](https://t.me/xg_open) · ⚡ [Install the firmware in the browser](https://he-no3opbc9l.github.io/xg-flasher)
 
@@ -113,7 +115,7 @@ Ready-made images are built by GitHub Actions: tagged versions on the
 [Releases](https://github.com/He-no3opbc9l/g106-open/releases) page, every commit under
 [Actions](https://github.com/He-no3opbc9l/g106-open/actions) (artifacts). The release zip
 holds the images; flash
-`g106_open-<version>.xgf` like an official update (see [Flashing](#flashing)); the `.bin` is for SWD.
+`g106_open_s.xgf` like an official update (see [Flashing](#flashing)); the `.bin` is for SWD.
 The easiest way is the [web flasher](https://he-no3opbc9l.github.io/xg-flasher/): it lists the releases itself.
 
 ## Building
@@ -131,7 +133,7 @@ file into `stock/` by hand). It is not part of this repository; the build decryp
 the original UI fonts and icons from it (`tools/extract_stock_gfx.py`), so no stock graphics are
 stored in the sources.
 
-Output: `build/g106_open.elf`, `.bin` (raw image for `0x08020000`) and `.xgf` (encrypted image for
+Output: `build/g106_open_s.elf`, `.bin` (raw image for `0x08020000`) and `.xgf` (encrypted image for
 the bootloader). `make stock` additionally produces `stock/G106Fw-V1.4b01.bin` (decrypted stock app)
 and `stock/G106Fw-V1.4b01.txall.bin` (stock app with the TX band limit removed).
 

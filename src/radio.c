@@ -62,7 +62,7 @@
 #define POPUP_MS 2000
 #define MSGBOX_MS 2000
 #define BLINK_MS 500
-#define BRAND "G106 OPEN"                /* caption when no call sign is set */
+#define BRAND "G106 OPEN S"              /* caption when no call sign is set */
 
 /* Boot / power-off caption (stock boot 0x0803458c): the call sign, else the brand line, centred
  * in (0,49)-(127,63). */
@@ -1892,7 +1892,7 @@ static void draw_version(void)
     char v[24], t[28];
     const char *label;
     lcd_clear();
-    snprintf(t, sizeof t, "G106 OPEN %s", FW_VERSION);
+    snprintf(t, sizeof t, "G106 OPEN S %s", FW_VERSION);
     draw_list_title(t, 0, 0);
     for (int r = 0; r < VER_VIS && ver_top + r < VER_ROWS; r++) {
         int y = 12 + 9 * r;
