@@ -186,8 +186,10 @@ extern int16_t notch_hz;
 #define SCAN_LEVEL_MAX 60
 extern uint16_t scan_dwell_ms;
 extern uint8_t scan_hold_s, scan_level;
-extern uint8_t scan_mask[7];
+extern uint8_t scan_mask[7];          /* kept in the EEPROM (v26), no longer used */
 bool scan_ch_allowed(int ch);
+/* Own: band scan range, index into bandplan.c bandscan_* (own block v27), default 3 = 40 m. */
+extern uint8_t scan_band;
 
 /* Own: soft keys, a set of 6 pages x 4 keys per mode group, own EEPROM block at 0x1E00. The numbers
  * are stored: append only. */

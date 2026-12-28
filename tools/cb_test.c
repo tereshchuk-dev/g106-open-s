@@ -121,6 +121,26 @@ int main(void)
     label_eq("10 m AM (R2)", 29000000, LANG_EN, "10m AM");
     band_region = 0;
 
+    /* Band scan ranges: 11 ranges, edges and names; index 3 = 40 m (the default scan_band). */
+    static const uint32_t lo[11] = {1800000, 3500000, 5330500, 7000000, 10100000, 14000000,
+                                    18068000, 21000000, 24890000, 28000000, 26965000};
+    static const uint32_t hi[11] = {2000000, 4000000, 5405000, 7300000, 10150000, 14350000,
+                                    18168000, 21450000, 24990000, 29700000, 27405000};
+    static const char *const en[11] = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "CB"};
+    static const char *const ru[11] = {"160м", "80м", "60м", "40м", "30м", "20м", "17м", "15м", "12м", "10м", "СИ-БИ"};
+    int bsc = bandscan_count() == 11, edges = 1, names = 1;
+    for (int i = 0; i < 11 && i < bandscan_count(); i++) {
+        edges &= bandscan_lo(i) == lo[i] && bandscan_hi(i) == hi[i] && bandscan_lo(i) < bandscan_hi(i);
+        names &= !strcmp(bandscan_name(i, LANG_EN), en[i]) && !strcmp(bandscan_name(i, LANG_RU), ru[i]);
+    }
+    ok("bandscan: 11 ranges", bsc);
+    ok("bandscan: lo/hi of every range", edges);
+    ok("bandscan: names en / ru", names);
+    ok("bandscan: default index 3 = 40 m (7.0..7.3 MHz)", bandscan_lo(3) == 7000000 && bandscan_hi(3) == 7300000 &&
+       !strcmp(bandscan_name(3, LANG_EN), "40m"));
+    ok("bandscan: out of range", bandscan_name(-1, LANG_EN) == NULL && bandscan_name(11, LANG_EN) == NULL &&
+       bandscan_lo(-1) == 0 && bandscan_hi(11) == 0);
+
     /* Slot default of the CB slot: {0, 7, 27135000} = AM, channel 15. */
     ok("slot_defaults[18] = {0, 7, 27135000} (AM, ch 15)", slot18_default_ok());
 

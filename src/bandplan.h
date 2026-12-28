@@ -20,4 +20,10 @@ uint32_t bandplan_cb_freq(int ch);      /* ch 1..40 -> Hz; otherwise 0 */
 int bandplan_cb_channel(uint32_t hz);   /* 1..40 on an exact channel, otherwise 0 */
 int bandplan_cb_nearest(uint32_t hz);   /* 1..40 nearest channel (ties: the lower one) */
 
+/* Band scan: 11 ranges (160/80/60/40/30/20/17/15/12/10 m and CB), scanned in 1 kHz steps. */
+int bandscan_count(void);
+const char *bandscan_name(int i, int lang);     /* NULL if i is out of range */
+uint32_t bandscan_lo(int i);                    /* Hz; 0 if i is out of range */
+uint32_t bandscan_hi(int i);                    /* Hz; 0 if i is out of range */
+
 #endif

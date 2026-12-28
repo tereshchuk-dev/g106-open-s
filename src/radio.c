@@ -74,7 +74,7 @@ static void draw_caption(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, t)) / 2, 49 + (15 - font8.height) / 2, t, false);
 }
 
-typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC, UI_SCH } ui_state_t;
+typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC } ui_state_t;
 
 /* Bilingual string pair (EN / RU). */
 typedef struct { const char *s[LANG_COUNT]; } lstr_t;
@@ -221,8 +221,13 @@ static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d"
 static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
 static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
 static const setting_t set_scan_dwell = {SCAN_DWELL_MIN, SCAN_DWELL_MAX, "SCAN TIME:", "%M", NULL, NULL, &scan_dwell_ms, 2, ST_OWN};
-static const setting_t set_scan_hold = {SCAN_HOLD_MIN, SCAN_HOLD_MAX, "SCAN HOLD:", "%S", NULL, NULL, &scan_hold_s, 1, ST_OWN};
 static const setting_t set_scan_level = {0, SCAN_LEVEL_MAX, "SCAN LEVEL:", "%a", NULL, NULL, &scan_level, 1, ST_OWN};
+/* Own: band scan range (bandplan.c bandscan_*, stored as index). */
+static const char *const bandscan_names_en[] = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "CB"};
+static const char *const bandscan_names_ru[] = {"160м", "80м", "60м", "40м", "30м", "20м", "17м", "15м", "12м", "10м", "СИ-БИ"};
+static const setting_t set_scan_band = {0, (int)(sizeof bandscan_names_en / sizeof bandscan_names_en[0]) - 1,
+                                        "SCAN BAND:", NULL, bandscan_names_en, bandscan_names_ru,
+                                        &scan_band, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
 /* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
 static const char *const band_push_names[] = {"BAND", "CURSOR"};
@@ -301,12 +306,12 @@ static ui_state_t state = UI_MAIN;
 static bool menu_back;                       /* CSN / VER were opened from the SETTINGS menu */
 static bool ee_ok;                           /* stock work params valid at boot (VERSION screen) */
 static float smeter_lvl;                    /* stock 0x200006b8 smoothing state */
-/* Own: memory scan. */
+/* Own: band scan (1 kHz steps across the band chosen in scan_band). */
+#define SCAN_STEP      1000u
 #define SCAN_SETTLE_MS 120
 #define SCAN_THR_DEF   24
-static bool scan_on, scan_hold;
+static bool scan_on;
 static uint32_t scan_at, scan_mute_until;
-static int sch_sel, sch_top;                  /* SCAN > CHANNELS list: cursor and first row */
 static int smeter_peak, smeter_hold;
 static uint16_t scope_state[SCOPE_COLS];     /* smoothed column heights (stock 0x20002408) */
 static uint32_t panel_until, popup_until, msgbox_until;   /* millis() deadlines, 0 = closed */
@@ -509,7 +514,7 @@ static void draw_list_title(const char *text, int pos, int n);
 static void toggle_vm(void);
 static void scan_stop(void);
 static void scan_toggle(void);
-static int scan_neighbor(int ch, int dir);
+static void scan_start(bool cont);
 
 /* FILT group of a mode, -1 for CW / CWR (they use CWF; the band-pass is not in their chain). */
 static int filt_group(int mode)
@@ -1718,11 +1723,11 @@ static void toggle_vm(void)
     memory_recall(ch);
 }
 
-/* ---- Memory scan (own). ---- */
+/* ---- Band scan (own): 1 kHz steps over the range of scan_band, stops on a station or at the
+ * end of the range. No memory mode: the frequency is tuned in place. ---- */
 static void scan_stop(void)
 {
     scan_on = false;
-    scan_hold = false;
     dirty = true;
 }
 
@@ -1734,67 +1739,55 @@ static int scan_thr(void)
     return t > 0 ? t : SCAN_THR_DEF;
 }
 
-/* Nearest valid and scan-enabled channel in direction dir (full circle -> -1). memory_find probes
- * the channel it is given, so the search starts one channel away. */
-static int scan_neighbor(int ch, int dir)
+static void scan_set_freq(uint32_t f, uint32_t now)
 {
-    int c = ch;
-    for (int k = 0; k < NUM_MEMORIES; k++) {
-        c = memory_find(wrap_ch(c + dir), dir);
-        if (c < 0 || c == ch)
-            return -1;
-        if (scan_ch_allowed(c))
-            return c;
-    }
-    return -1;
-}
-
-static void scan_next(uint32_t now)
-{
-    scan_hold = false;
-    memory_step(1);
-    for (int n = 0; n < 100 && !scan_ch_allowed(wp.mem_ch); n++)
-        memory_step(1);
-    if (!scan_ch_allowed(wp.mem_ch)) {
-        scan_stop();
-        msgbox(TR("SCAN", "СКАН"), TR("NO MEMORY CHANNELS", "НЕТ КАНАЛОВ ПАМЯТИ"));
-        return;
-    }
+    uint32_t from = cur()->freq;
+    radio_set_freq(f);
+    int m = auto_mode_for(from, cur()->freq, cur()->mode);
+    if (m != cur()->mode && !txing)
+        radio_set_mode(m);
     scan_at = now + scan_dwell_ms;
     scan_mute_until = now + SCAN_SETTLE_MS;
     dirty = true;
+}
+
+/* cont = false: start at the lower edge of the band. cont = true: one step up from the current
+ * frequency (the lower edge if the radio is outside the band). */
+static void scan_start(bool cont)
+{
+    uint32_t now = millis();
+    uint32_t lo = bandscan_lo(scan_band), hi = bandscan_hi(scan_band);
+    uint32_t cf = cur()->freq;
+    uint32_t f = lo;
+    if (cont) {
+        f = cf >= lo && cf <= hi ? cf + SCAN_STEP : lo;
+    }
+    if (f > hi) {
+        popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
+        dirty = true;
+        return;
+    }
+    scan_on = true;
+    scan_set_freq(f, now);
 }
 
 static void scan_toggle(void)
 {
-    if (scan_on) {
+    if (scan_on)
         scan_stop();
+    else
+        scan_start(true);
+}
+
+static void scan_next(uint32_t now)
+{
+    uint32_t f = cur()->freq + SCAN_STEP;
+    if (f > bandscan_hi(scan_band)) {
+        scan_stop();
+        popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
         return;
     }
-    if (!memory_mode())
-        toggle_vm();
-    if (!memory_mode()) {
-        msgbox(TR("SCAN", "СКАН"), TR("NO MEMORY CHANNELS", "НЕТ КАНАЛОВ ПАМЯТИ"));
-        return;
-    }
-    bool any = false;
-    for (int c = 0; c < NUM_MEMORIES; c++)
-        if (MEM_VALID(memories[c]) && scan_ch_allowed(c)) {
-            any = true;
-            break;
-        }
-    if (!any) {
-        msgbox(TR("SCAN", "СКАН"), TR("NO MEMORY CHANNELS", "НЕТ КАНАЛОВ ПАМЯТИ"));
-        return;
-    }
-    uint32_t now = millis();
-    scan_on = true;
-    scan_hold = false;
-    memory_step(1);
-    scan_at = now + scan_dwell_ms;
-    scan_mute_until = now + SCAN_SETTLE_MS;
-    popup(TR("SCAN", "СКАН"));
-    dirty = true;
+    scan_set_freq(f, now);
 }
 
 static void scan_poll(bool fresh, uint32_t now)
@@ -1806,10 +1799,10 @@ static void scan_poll(bool fresh, uint32_t now)
         return;
     }
     if ((int32_t)(now - scan_at) < 0) {
-        if (!scan_hold && fresh && (int32_t)(now - scan_mute_until) >= 0 &&
+        if (fresh && (int32_t)(now - scan_mute_until) >= 0 &&
             spectrum_dbm() + 121.0f >= (float)scan_thr()) {
-            scan_hold = true;
-            scan_at = now + (uint32_t)scan_hold_s * 1000;
+            scan_on = false;
+            popup(TR("STATION", "СТАНЦИЯ"));
             dirty = true;
         }
     } else {
@@ -2137,7 +2130,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_SCAN_CH, MI_ADC } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_SCAN_CONT, MI_ADC } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -2248,10 +2241,10 @@ static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
 
 static const mitem_t mi_scan[] = {
     {L("START", "СТАРТ"), MI_SCAN, NULL},
-    {L("TIME", "ВРЕМЯ КАНАЛА"), MI_SET, &set_scan_dwell},
-    {L("HOLD", "ПАУЗА СИГНАЛА"), MI_SET, &set_scan_hold},
+    {L("CONTINUE", "ПРОДОЛЖИТЬ"), MI_SCAN_CONT, NULL},
+    {L("BAND", "ДИАПАЗОН"), MI_SET, &set_scan_band},
+    {L("TIME", "ВРЕМЯ ШАГА"), MI_SET, &set_scan_dwell},
     {L("LEVEL", "ПОРОГ"), MI_SET, &set_scan_level},
-    {L("CHANNELS", "КАНАЛЫ"), MI_SCAN_CH, NULL},
 };
 static const mcat_t cat_scan = MCAT("SCAN", "СКАН", mi_scan);
 
@@ -2339,7 +2332,7 @@ static bool menu_opens(const mitem_t *it)
 {
     return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
            it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG || it->kind == MI_SCAN ||
-           it->kind == MI_SCAN_CH || it->kind == MI_ADC;
+           it->kind == MI_SCAN_CONT || it->kind == MI_ADC;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2908,13 +2901,11 @@ static void menu_activate(void)
         break;
     case MI_SCAN:
         state = UI_MAIN;
-        scan_toggle();
+        scan_start(false);
         break;
-    case MI_SCAN_CH:
-        sch_sel = wp.mem_ch < NUM_MEMORIES ? wp.mem_ch : 0;
-        sch_top = sch_sel >= MENU_ROWS ? sch_sel - MENU_ROWS + 1 : 0;
-        state = UI_SCH;
-        dirty = true;
+    case MI_SCAN_CONT:
+        state = UI_MAIN;
+        scan_start(true);
         break;
     case MI_ADC:
         state = UI_ADC;
@@ -3399,68 +3390,23 @@ static int draw_rit(bool cwd)
     return x + w + 3;
 }
 
-/* ---- SCAN > CHANNELS (own): include / exclude memory channels of the scan. Tune encoder = cursor,
- * F4 / TUNE push = toggle the channel bit, F1 = back to the menu. ---- */
-static void sch_key(int code)
-{
-    if (code == KEY_F1) {
-        state = UI_MENU;
-        dirty = true;
-    } else if (code == KEY_F4 || code == KEY_TUNE_PUSH) {
-        if (sch_sel >= 0 && sch_sel < NUM_MEMORIES && MEM_VALID(memories[sch_sel])) {
-            scan_mask[sch_sel >> 3] ^= (uint8_t)(1u << (sch_sel & 7));
-            settings_save_own();
-            dirty = true;
-        }
-    }
-}
-
-static void draw_sch(void)
-{
-    char t[32];
-    lcd_clear();
-    draw_list_title(TR("SCAN CHANNELS", "КАНАЛЫ СКАНА"), sch_sel + 1, NUM_MEMORIES);
-    for (int r = 0; r < MENU_ROWS && sch_top + r < NUM_MEMORIES; r++) {
-        int ch = sch_top + r, y = 9 + 9 * r;
-        bool on = ch == sch_sel;
-        if (on)
-            lcd_fill(0, y, 127, y + 8, true);
-        if (MEM_VALID(memories[ch])) {
-            unsigned f = memories[ch].freq;
-            snprintf(t, sizeof t, "%02d %02u.%03u.%02u %s %s", ch + 1, f / 1000000, f / 1000 % 1000,
-                     f % 1000 / 10, mode_names[memories[ch].mode < MODE_COUNT ? memories[ch].mode : 0],
-                     scan_ch_allowed(ch) ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ"));
-        } else {
-            snprintf(t, sizeof t, "%02d ---", ch + 1);
-        }
-        lcd_text_f(&font8, 0, y, t, on);
-    }
-    draw_scrollbar_at(9, sch_top, NUM_MEMORIES, MENU_ROWS);
-    draw_menu_footer(TR("EXIT", "ВЫХОД"), NULL, NULL, TR("ON/OFF", "ВКЛ/ВЫКЛ"));
-}
-
-/* Scan screen (own): the channel being scanned, with the previous and next scan channels. */
+/* Scan screen (own): band scan, range scale with the position marker and a hint. The mode line
+ * 2 ("СКАН 40м") covers the VFO B row. No lcd_clear(): the top and the big frequency stay. */
 static void draw_scan_screen(void)
 {
-    char b[24], t[32];
-    lcd_clear();
-    snprintf(b, sizeof b, "%s %02d/%02d", TR("SCAN", "СКАН"), wp.mem_ch + 1, NUM_MEMORIES);
+    char b[24];
+    lcd_fill(0, 31, 127, 39, false);
+    snprintf(b, sizeof b, "%s %s", TR("SCAN", "СКАН"), bandscan_name(scan_band, ui_lang));
     lcd_text_f(&font8, 3, 31, b, false);
-    int cur_ch = wp.mem_ch;
-    int rows[3] = {scan_neighbor(cur_ch, -1), cur_ch, scan_neighbor(cur_ch, 1)};
-    for (int i = 0; i < 3; i++) {
-        int ch = rows[i];
-        if (ch < 0 || ch >= NUM_MEMORIES || !MEM_VALID(memories[ch]))
-            continue;
-        bool on = i == 1;
-        int y = 40 + 8 * i;
-        if (on)
-            lcd_fill(0, 48, 127, 55, true);
-        unsigned f = memories[ch].freq;
-        snprintf(t, sizeof t, "%02d %02u.%03u.%02u %s", ch + 1, f / 1000000, f / 1000 % 1000,
-                 f % 1000 / 10, mode_names[memories[ch].mode < MODE_COUNT ? memories[ch].mode : 0]);
-        lcd_text_f(&font8, 2, y, t, on);
+    uint32_t lo = bandscan_lo(scan_band), hi = bandscan_hi(scan_band);
+    lcd_rect(4, 44, 123, 48, true);
+    if (hi > lo) {
+        uint32_t f = cur()->freq < lo ? lo : cur()->freq > hi ? hi : cur()->freq;
+        int x = 4 + (int)((uint64_t)(f - lo) * 119u / (hi - lo));
+        lcd_fill(x - 1, 43, x + 1, 49, true);
     }
+    const char *hint = TR("ANY KEY = STOP", "ЛЮБАЯ КНОПКА - СТОП");
+    lcd_text_f(&font6, (128 - lcd_text_width(&font6, hint)) / 2, 56, hint, false);
 }
 
 static void draw_adc(void)
@@ -3511,11 +3457,6 @@ static void draw(void)
     }
     if (state == UI_ADC) {
         draw_adc();
-        lcd_flush();
-        return;
-    }
-    if (state == UI_SCH) {
-        draw_sch();
         lcd_flush();
         return;
     }
@@ -3698,9 +3639,6 @@ static void handle_key(int ev)
     } else if (state == UI_ADC) {
         if (!lng)
             state = UI_MAIN;
-    } else if (state == UI_SCH) {
-        if (!lng)
-            sch_key(code);
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
             dialog_key(code);
@@ -3810,12 +3748,6 @@ static void tune(int d, uint32_t now)
         msg_sel = ((msg_sel + d) % MSG_COUNT + MSG_COUNT) % MSG_COUNT;
     } else if (state == UI_MW) {
         dlg_ch = wrap_ch(dlg_ch + d);
-    } else if (state == UI_SCH) {
-        sch_sel = wrap_ch(sch_sel + d);
-        if (sch_sel < sch_top)
-            sch_top = sch_sel;
-        if (sch_sel >= sch_top + MENU_ROWS)
-            sch_top = sch_sel - MENU_ROWS + 1;
     } else if (state == UI_MC) {
         int ch = memory_find(wrap_ch(dlg_ch + d), d);
         if (ch >= 0)

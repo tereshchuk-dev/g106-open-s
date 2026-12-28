@@ -193,6 +193,48 @@ int bandplan_cb_channel(uint32_t hz)
     return 0;
 }
 
+/* Band scan ranges (Hz): the ham bands 160..10 m (IARU Region 1 edges, as in the plan above) and
+ * CB (26.965 .. 27.405 MHz, the CEPT channels and the gaps between them). Order = the menu order. */
+static const struct {
+    uint32_t lo, hi;
+    const char *name[LANG_COUNT];
+} bandscan[] = {
+    {1800000, 2000000, {"160m", "160м"}},
+    {3500000, 4000000, {"80m", "80м"}},
+    {5330500, 5405000, {"60m", "60м"}},
+    {7000000, 7300000, {"40m", "40м"}},
+    {10100000, 10150000, {"30m", "30м"}},
+    {14000000, 14350000, {"20m", "20м"}},
+    {18068000, 18168000, {"17m", "17м"}},
+    {21000000, 21450000, {"15m", "15м"}},
+    {24890000, 24990000, {"12m", "12м"}},
+    {28000000, 29700000, {"10m", "10м"}},
+    {26965000, 27405000, {"CB", "СИ-БИ"}},
+};
+#define BANDSCAN_N ((int)(sizeof bandscan / sizeof bandscan[0]))
+
+int bandscan_count(void)
+{
+    return BANDSCAN_N;
+}
+
+const char *bandscan_name(int i, int lang)
+{
+    if (i < 0 || i >= BANDSCAN_N)
+        return NULL;
+    return bandscan[i].name[lang == LANG_RU ? LANG_RU : LANG_EN];
+}
+
+uint32_t bandscan_lo(int i)
+{
+    return i >= 0 && i < BANDSCAN_N ? bandscan[i].lo : 0;
+}
+
+uint32_t bandscan_hi(int i)
+{
+    return i >= 0 && i < BANDSCAN_N ? bandscan[i].hi : 0;
+}
+
 int bandplan_cb_nearest(uint32_t hz)
 {
     int best = 1;
