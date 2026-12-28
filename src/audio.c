@@ -8,6 +8,7 @@
 #include "cwdec.h"
 #include "nr.h"
 #include "cessb.h"
+#include "noiseblank.h"
 
 #define I2S2_BASE     0x40003800
 #define I2S2EXT_BASE  0x40003400
@@ -494,6 +495,8 @@ static void dot_sym2(const float *h, const float *x, const float *y, int n, floa
 static float dc_i, dc_q, prev_i, prev_q;
 static float iqb_acc0, iqb_acc1, iqb_acc2, iqb_c1, iqb_c2, iqb_c3, iqb_phase, iqb_gain = 1.0f;
 static unsigned iqb_cnt;
+static nb_t nb;                                 /* own impulse noise blanker (noiseblank.c) */
+static volatile int nb_level;                   /* requested level 0..NB_LEVEL_MAX (0 = off) */
 
 static void iq_front(float *pi, float *pq)
 {
@@ -502,6 +505,11 @@ static void iq_front(float *pi, float *pq)
     dc_q = *pq - prev_q + 0.9975f * dc_q;
     prev_q = *pq;
     float i = dc_i, q = dc_q;
+    if (nb_blank(&nb, i, q)) {                  /* impulse: drop it, keep the I/Q balance frozen */
+        *pi = 0;
+        *pq = 0;
+        return;
+    }
 
     float si = i < 0 ? -1.0f : i > 0 ? 1.0f : 0.0f;
     iqb_acc0 += si * q;
@@ -796,6 +804,16 @@ static float notch_run(float x)
     return y;
 }
 
+/* Own impulse noise blanker: level from radio.c (main loop), taken over at the next sample. */
+void audio_set_nb(int level)
+{
+    if (level < 0)
+        level = 0;
+    if (level > NB_LEVEL_MAX)
+        level = NB_LEVEL_MAX;
+    nb_level = level;
+}
+
 /* Request from radio.c (main loop): build the coefficients here, then switch it on. */
 void audio_set_notch(int on, int hz, int q)
 {
@@ -894,6 +912,7 @@ static volatile uint32_t prof[4];
 static float rx48(audio_mode_t m, float i, float q)
 {
     uint32_t t = DWT_CYCCNT, t2;
+    nb_set_level(&nb, nb_level);                /* settings from the main loop */
     iq_front(&i, &q);
     spec_push(i, q);
     t2 = DWT_CYCCNT; prof[0] += t2 - t; t = t2;
@@ -1649,6 +1668,8 @@ static void dsp_state_reset(void)
     nr_dpos = 0;
     cessb_reset();
     memset(&nt_bq, 0, sizeof nt_bq);
+    nb_reset(&nb);
+    nb_set_level(&nb, nb_level);
 }
 
 static void dsp_check(void)

@@ -131,5 +131,9 @@ void audio_set_nr(int level);
 #define NOTCH_Q_MIN  10
 #define NOTCH_Q_MAX  50
 void audio_set_notch(int on, int hz, int q);
+/* Own impulse noise blanker (noiseblank.c) on the 48 kHz I/Q front end of every RX mode:
+ * 0 = off, 1..NB_LEVEL_MAX = threshold factor 1.5 + 0.5 * level. Safe to call any time (only a
+ * request to the DSP interrupt). */
+void audio_set_nb(int level);
 
 #endif

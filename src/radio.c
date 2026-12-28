@@ -216,6 +216,9 @@ static const setting_t set_waterfall = {0, 1, "WATERFALL:", NULL, onoff_names, o
 static const setting_t set_notch = {0, 1, "NOTCH:", NULL, onoff_names, onoff_names_ru, &notch_on, 1, ST_OWN};
 static const setting_t set_notch_hz = {NOTCH_HZ_MIN, NOTCH_HZ_MAX, "NOTCH FREQ:", "%H", NULL, NULL, &notch_hz, 2, ST_OWN};
 static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d", NULL, NULL, &notch_q, 1, ST_OWN};
+/* Own impulse noise blanker (noiseblank.c): on / off and threshold level (k = 1.5 + 0.5 * level). */
+static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
+static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
 /* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
 static const char *const band_push_names[] = {"BAND", "CURSOR"};
@@ -565,6 +568,13 @@ static void apply_notch(void)
     audio_set_notch(notch_on, notch_hz, notch_q);
 }
 
+/* Own impulse noise blanker: every mode, on the 48 kHz I/Q front end; TX-safe (a request to the
+ * DSP interrupt only). */
+static void apply_nb(void)
+{
+    audio_set_nb(nb_on ? nb_level : 0);
+}
+
 static void apply_mode(void)
 {
     static const int demod[MODE_COUNT] = {AUDIO_LSB, AUDIO_LSB, AUDIO_USB, AUDIO_USB,
@@ -576,6 +586,7 @@ static void apply_mode(void)
     apply_rx_eq();
     apply_nr();
     apply_notch();
+    apply_nb();
     apply_freq();                       /* LO offset depends on the mode */
 }
 
@@ -1554,6 +1565,8 @@ static void setting_set(const setting_t *s, int v)
         apply_nr();
     if (s == &set_notch || s == &set_notch_hz || s == &set_notch_q)
         apply_notch();
+    if (s == &set_nb || s == &set_nb_level)
+        apply_nb();
     if ((s == &set_auto_mode || s == &set_region) && !memory_mode() && !txing)
         radio_set_mode(auto_mode_for(0, cur()->freq, cur()->mode));
     if (s == &set_cw_tone || s == &set_key_speed || s == &set_key_mode || s == &set_iambic ||
@@ -2124,6 +2137,8 @@ static const mitem_t mi_rx[] = {
     {L("NOTCH", "РЕЖЕКТОР"), MI_SET, &set_notch},
     {L("NOTCH FREQ", "ЧАСТ. РЕЖ."), MI_SET, &set_notch_hz},
     {L("NOTCH Q", "ДОБР. РЕЖ."), MI_SET, &set_notch_q},
+    {L("NOISE BLANKER", "ШУМОПОД. ИМП."), MI_SET, &set_nb},
+    {L("NB LEVEL", "УР. NB"), MI_SET, &set_nb_level},
     {L("PREAMP", "УВЧ"), MI_PREAMP, NULL},
 };
 static const mcat_t cat_rx = MCAT("RECEIVE", "ПРИЁМ", mi_rx);
