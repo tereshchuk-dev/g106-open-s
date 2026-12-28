@@ -124,5 +124,12 @@ int audio_cwdec_read(float *p, int max);
 /* Own noise reduction (nr.c) in the RX chain: 0 = off (no cost), 1..NR_LEVEL_MAX = strength.
  * Switching it on starts a fresh noise estimate; so does a new RX mode. */
 void audio_set_nr(int level);
+/* Own manual notch (biquad, RBJ, at FS2) in the RX chain of every mode: on, hz 100..3000,
+ * q 10..50. Safe to call any time (only a request to the DSP interrupt, history cleared). */
+#define NOTCH_HZ_MIN 100
+#define NOTCH_HZ_MAX 3000
+#define NOTCH_Q_MIN  10
+#define NOTCH_Q_MAX  50
+void audio_set_notch(int on, int hz, int q);
 
 #endif

@@ -169,6 +169,13 @@ extern int16_t beacon_pause;
 /* Own: waterfall (2D spectrum history) in BIG SCOPE, 0 off / 1 on (own block v24). */
 extern uint8_t waterfall;
 
+/* Own: manual notch filter and its settings (own block v25). NB is stored here but
+ * handled separately. Limits NOTCH_HZ_MIN / NOTCH_HZ_MAX / NOTCH_Q_MIN / NOTCH_Q_MAX
+ * are in audio.h. */
+#define NB_LEVEL_MAX 10
+extern uint8_t notch_on, notch_q, nb_on, nb_level;
+extern int16_t notch_hz;
+
 /* Own: soft keys, a set of 6 pages x 4 keys per mode group, own EEPROM block at 0x1E00. The numbers
  * are stored: append only. */
 enum {

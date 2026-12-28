@@ -783,6 +783,43 @@ typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } eq_t;
 static eq_t rx_eq[3], eq[3];
 static volatile bool rx_eq_flat = true, eq_flat = true;
 
+/* Own manual notch: RBJ band-stop biquad at FS2, one instance in every RX mode. */
+typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } notch_t;
+static notch_t nt_bq;
+static volatile bool nt_on;
+
+static float notch_run(float x)
+{
+    float y = nt_bq.b0 * x + nt_bq.b1 * nt_bq.x1 + nt_bq.b2 * nt_bq.x2 - nt_bq.a1 * nt_bq.y1 - nt_bq.a2 * nt_bq.y2;
+    nt_bq.x2 = nt_bq.x1; nt_bq.x1 = x;
+    nt_bq.y2 = nt_bq.y1; nt_bq.y1 = y;
+    return y;
+}
+
+/* Request from radio.c (main loop): build the coefficients here, then switch it on. */
+void audio_set_notch(int on, int hz, int q)
+{
+    if (hz < NOTCH_HZ_MIN)
+        hz = NOTCH_HZ_MIN;
+    if (hz > NOTCH_HZ_MAX)
+        hz = NOTCH_HZ_MAX;
+    if (q < NOTCH_Q_MIN)
+        q = NOTCH_Q_MIN;
+    if (q > NOTCH_Q_MAX)
+        q = NOTCH_Q_MAX;
+    float w0 = 2 * PI_F * (float)hz / FS2;
+    float cw = cosf(w0), sw = sinf(w0);
+    float alpha = sw / (2.0f * (float)q);
+    float a0 = 1.0f + alpha;
+    nt_bq.b0 = 1.0f / a0;
+    nt_bq.b1 = -2.0f * cw / a0;
+    nt_bq.b2 = 1.0f / a0;
+    nt_bq.a1 = -2.0f * cw / a0;
+    nt_bq.a2 = (1.0f - alpha) / a0;
+    nt_bq.x1 = nt_bq.x2 = nt_bq.y1 = nt_bq.y2 = 0;
+    nt_on = on;
+}
+
 static float eq_run(eq_t *f, float x)
 {
     float y = f->b0 * x + f->b1 * f->x1 + f->b2 * f->x2 - f->a1 * f->y1 - f->a2 * f->y2;
@@ -808,7 +845,7 @@ static float nfm_demod(float i, float q)
     float d = fast_atan2(im, re);               /* rad / sample */
     float x = d * (FS2 / (2 * PI_F * nfm_dev));    /* 1.0 = full deviation */
     fm_de += (x - fm_de) * (1.0f - emph_p);         /* de-emphasis (one pole at 300 Hz) */
-    float a = rx_eq_apply(hp_run(hp_rx, bpf_run(fm_de * emph_norm)));
+    float a = rx_eq_apply(hp_run(hp_rx, nt_on ? notch_run(bpf_run(fm_de * emph_norm)) : bpf_run(fm_de * emph_norm)));
     if (nr_run)
         a = nr_process(&nr_rx, a);
     return a * sql_step() * NFM_RX_OUT;
@@ -819,8 +856,12 @@ static float demod12(audio_mode_t m, float i, float q)
 {
     switch (m) {
     case AUDIO_USB:
-    case AUDIO_LSB:
-        return agc(rx_eq_apply(hp_run(hp_rx, bpf_run(ssb_demod(i, q, m == AUDIO_LSB))))) * sql_step();
+    case AUDIO_LSB: {
+        float y = bpf_run(ssb_demod(i, q, m == AUDIO_LSB));
+        if (nt_on)
+            y = notch_run(y);
+        return agc(rx_eq_apply(hp_run(hp_rx, y))) * sql_step();
+    }
     case AUDIO_CW:
     case AUDIO_CWR: {
         float d = ssb_demod(i, q, m == AUDIO_CWR);
@@ -829,10 +870,16 @@ static float demod12(audio_mode_t m, float i, float q)
         float y = bpf_run(d);
         if (cw_use_bq)
             y = bq_run(&cw_bq[1], bq_run(&cw_bq[0], y));
+        if (nt_on)
+            y = notch_run(y);
         return agc(rx_eq_apply(hp_run(hp_rx, y)));
     }
-    case AUDIO_AM:
-        return agc(rx_eq_apply(hp_run(hp_rx, bpf_run(am_demod(i, q)))));
+    case AUDIO_AM: {
+        float y = bpf_run(am_demod(i, q));
+        if (nt_on)
+            y = notch_run(y);
+        return agc(rx_eq_apply(hp_run(hp_rx, y)));
+    }
     case AUDIO_NFM:
         return nfm_demod(i, q);
     default:
@@ -1601,6 +1648,7 @@ static void dsp_state_reset(void)
     memset(nr_dline, 0, sizeof nr_dline);
     nr_dpos = 0;
     cessb_reset();
+    memset(&nt_bq, 0, sizeof nt_bq);
 }
 
 static void dsp_check(void)
@@ -1608,7 +1656,7 @@ static void dsp_check(void)
     const float v[] = {agc_db, agc_peak, agc_env, iqb_gain, iqb_phase, dc_i, dc_q, y12,
                        am_dc, tx_dc, alc_env, comp_env, cw_bq[1].y1, eq[2].y1, fm_de, sql_gain,
                        fm_phase, cwd_acc, hp_rx[1].y1, hp_tx[1].y1, rx_eq[2].y1, am_lp5[4].y1, am_cg, am_lim.g,
-                       fm_pre_y, nfm_lp[1].y1};
+                       fm_pre_y, nfm_lp[1].y1, nt_bq.y1};
     for (unsigned k = 0; k < sizeof v / sizeof v[0]; k++)
         if (!isfinite(v[k])) {
             if (!dsp_fault)

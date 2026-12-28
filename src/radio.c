@@ -212,6 +212,10 @@ static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL,
 static const setting_t set_band_label = {0, 1, "BAND LABEL:", NULL, onoff_names, onoff_names_ru, &band_label, 1, ST_OWN};
 /* Own: waterfall (2D spectrum history) in BIG SCOPE (waterfall.c). */
 static const setting_t set_waterfall = {0, 1, "WATERFALL:", NULL, onoff_names, onoff_names_ru, &waterfall, 1, ST_OWN};
+/* Own: manual notch filter and its settings (own block v25); NB is handled separately. */
+static const setting_t set_notch = {0, 1, "NOTCH:", NULL, onoff_names, onoff_names_ru, &notch_on, 1, ST_OWN};
+static const setting_t set_notch_hz = {NOTCH_HZ_MIN, NOTCH_HZ_MAX, "NOTCH FREQ:", "%H", NULL, NULL, &notch_hz, 2, ST_OWN};
+static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d", NULL, NULL, &notch_q, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
 /* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
 static const char *const band_push_names[] = {"BAND", "CURSOR"};
@@ -555,6 +559,12 @@ static void apply_nr(void)
     audio_set_nr(nr_active(cur()->mode) ? nr_level : 0);
 }
 
+/* Own manual notch: every mode; TX-safe (only a request to the DSP interrupt). */
+static void apply_notch(void)
+{
+    audio_set_notch(notch_on, notch_hz, notch_q);
+}
+
 static void apply_mode(void)
 {
     static const int demod[MODE_COUNT] = {AUDIO_LSB, AUDIO_LSB, AUDIO_USB, AUDIO_USB,
@@ -565,6 +575,7 @@ static void apply_mode(void)
     audio_set_mode(demod[cur()->mode]);
     apply_rx_eq();
     apply_nr();
+    apply_notch();
     apply_freq();                       /* LO offset depends on the mode */
 }
 
@@ -1541,6 +1552,8 @@ static void setting_set(const setting_t *s, int v)
         cwdec_set_level(cw_dec_level);
     if (s == &set_nr || s == &set_nr_level)
         apply_nr();
+    if (s == &set_notch || s == &set_notch_hz || s == &set_notch_q)
+        apply_notch();
     if ((s == &set_auto_mode || s == &set_region) && !memory_mode() && !txing)
         radio_set_mode(auto_mode_for(0, cur()->freq, cur()->mode));
     if (s == &set_cw_tone || s == &set_key_speed || s == &set_key_mode || s == &set_iambic ||
@@ -2108,6 +2121,9 @@ static const mitem_t mi_rx[] = {
     {L("SQUELCH", "ШУМОДАВ"), MI_SET, &set_sql_on},
     {L("NFM SQUELCH", "ПШ NFM"), MI_SET, &set_sql},
     {L("SSB SQUELCH", "ПШ SSB"), MI_SET, &set_ssb_sql},
+    {L("NOTCH", "РЕЖЕКТОР"), MI_SET, &set_notch},
+    {L("NOTCH FREQ", "ЧАСТ. РЕЖ."), MI_SET, &set_notch_hz},
+    {L("NOTCH Q", "ДОБР. РЕЖ."), MI_SET, &set_notch_q},
     {L("PREAMP", "УВЧ"), MI_PREAMP, NULL},
 };
 static const mcat_t cat_rx = MCAT("RECEIVE", "ПРИЁМ", mi_rx);
