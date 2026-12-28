@@ -1058,7 +1058,9 @@ void radio_init(void)
         fm_enter();
 }
 
-/* Stock band change (0x08031d88): save the VFO into its slot, load the next slot. */
+/* Stock band change (0x08031d88): save the VFO into its slot, load the next slot.
+ * Own: in HAM mode (not FULL) the slot list is 1,3,5,7,9,11,13,15,17,18,19 (CB slot 18 added
+ * between 17 and 19); FULL keeps stock 0..20. */
 static void band_step(int dir)
 {
     int slot = band_slot_of(cur()->freq), next;
@@ -1066,8 +1068,9 @@ static void band_step(int dir)
         next = slot + dir;
         next = next < 0 ? 20 : next > 20 ? 0 : next;
     } else {
-        next = slot + ((slot & 1) ? 2 * dir : dir);
-        next = next < 0 ? 19 : next > 19 ? 1 : next;
+        static const uint8_t ham_slots[11] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 18, 19};
+        int idx = slot == 18 ? 9 : slot == 19 ? 10 : (slot - 1) / 2;
+        next = ham_slots[((idx + dir) % 11 + 11) % 11];
     }
     band_slots[slot] = *cur();
     vfo_t v = band_slots[next];
@@ -3357,6 +3360,11 @@ static void draw_band_label(const vfo_t *v, bool line2)
     if (seg < 0)
         return;
     bandplan_label(seg, ui_lang, t, sizeof t);
+    if (bandplan_is_cb(v->freq)) {
+        int ch = bandplan_cb_channel(v->freq);
+        if (ch > 0)
+            snprintf(t, sizeof t, ui_lang == LANG_RU ? "СИ-БИ %d" : "CB %d", ch);
+    }
     int w = lcd_text_width(&font8, t);
     const struct { int x, w; bool on; } icon[] = {      /* top bar, right to left */
         {109, icon_x109.w, wp.flags & WP_FLAG_QSK}, {86, icon_x86.w, wp.flags & WP_FLAG_SPLIT},
@@ -3823,6 +3831,15 @@ static void tune(int d, uint32_t now)
         apply_freq();
     } else if (memory_mode()) {
         memory_step(d > 0 ? 1 : -1);
+    } else if (!(wp.flags & WP_FLAG_FULLBAND) && bandplan_is_cb(cur()->freq)) {
+        /* CB band: the dial steps by CEPT channel (1..40) in HAM mode, not by the tuning step */
+        int ch = bandplan_cb_nearest(cur()->freq);
+        ch = (ch - 1 + d + 4000) % 40 + 1;
+        uint32_t from = cur()->freq;
+        radio_set_freq(bandplan_cb_freq(ch));
+        int m = auto_mode_for(from, cur()->freq, cur()->mode);
+        if (m != cur()->mode && !txing)
+            radio_set_mode(m);
     } else {
         int64_t f = (int64_t)cur()->freq + (int64_t)d * step_hz();
         uint32_t from = cur()->freq;

@@ -24,7 +24,7 @@ LDFLAGS  := $(ARCH) -T ld/g106_app.ld -nostartfiles --specs=nano.specs --specs=n
             -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
 LDLIBS   := -lm
 
-.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx FORCE
+.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb FORCE
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).xgf
 
@@ -110,6 +110,11 @@ test-nb: | $(BUILD)
 test-cessb: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cessb_test.c src/cessb.c -lm -o $(BUILD)/cessb_test
 	$(BUILD)/cessb_test
+
+# Host test of the CB band (src/bandplan.c): CEPT 40 channels, labels with mode zones, slot default.
+test-cb: | $(BUILD)
+	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cb_test.c src/bandplan.c -lm -o $(BUILD)/cb_test
+	$(BUILD)/cb_test
 
 # Host test of the S-meter level (src/spectrum.c): carriers, noise, neighbours, calibration.
 test-smeter: | $(BUILD)

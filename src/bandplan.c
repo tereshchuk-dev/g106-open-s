@@ -149,8 +149,60 @@ int bandplan_mode(int seg)
 void bandplan_label(int seg, int lang, char *t, size_t n)
 {
     static const char *const fmt[][LANG_COUNT] = {
-        [K_HAM] = {"%dm", "%dм"}, [K_BC] = {"BC %dm", "ВЕЩ %dм"}, [K_MW] = {"BC MW", "ВЕЩ СВ"},
+        [K_HAM] = {"%dm %s", "%dм %s"}, [K_BC] = {"BC %dm", "ВЕЩ %dм"}, [K_MW] = {"BC MW", "ВЕЩ СВ"},
         [K_AIR] = {"AIR", "АВИА"}, [K_SEA] = {"SEA", "МОРЕ"}, [K_CB] = {"CB", "СИ-БИ"},
     };
-    snprintf(t, n, fmt[plan[seg].kind][lang == LANG_RU], plan[seg].metres);
+    static const char *const zone[MODE_COUNT] = {
+        [MODE_LSB] = "LSB", [MODE_UD] = "DIG", [MODE_USB] = "USB", [MODE_CW] = "CW",
+        [MODE_CWR] = "CW", [MODE_NFM] = "NFM", [MODE_AM] = "AM",
+    };
+    int ru = lang == LANG_RU;
+    if (plan[seg].kind == K_HAM)
+        snprintf(t, n, fmt[K_HAM][ru], plan[seg].metres, zone[plan[seg].mode]);
+    else
+        snprintf(t, n, fmt[plan[seg].kind][ru], plan[seg].metres);
+}
+
+/* CB band: the 40 CEPT channels (26.965 .. 27.405 MHz, 10 kHz raster with the 20 kHz gaps between
+ * channel pairs 3/4, 7/8, 11/12, 15/16, 19/20, 23/24, 27/28, 31/32, 35/36); numbering as in the CEPT
+ * standard: 23 = 27.255, 24 = 27.235, 25 = 27.245. */
+static const uint32_t cb_freq[40] = {
+    26965000, 26975000, 26985000, 27005000, 27015000, 27025000, 27035000, 27055000,
+    27065000, 27075000, 27085000, 27105000, 27115000, 27125000, 27135000, 27155000,
+    27165000, 27175000, 27185000, 27205000, 27215000, 27225000, 27255000, 27235000,
+    27245000, 27265000, 27275000, 27285000, 27295000, 27305000, 27315000, 27325000,
+    27335000, 27345000, 27355000, 27365000, 27375000, 27385000, 27395000, 27405000,
+};
+
+bool bandplan_is_cb(uint32_t hz)
+{
+    int seg = bandplan_find(hz);
+    return seg >= 0 && plan[seg].kind == K_CB;
+}
+
+uint32_t bandplan_cb_freq(int ch)
+{
+    return ch >= 1 && ch <= 40 ? cb_freq[ch - 1] : 0;
+}
+
+int bandplan_cb_channel(uint32_t hz)
+{
+    for (int i = 0; i < 40; i++)
+        if (cb_freq[i] == hz)
+            return i + 1;
+    return 0;
+}
+
+int bandplan_cb_nearest(uint32_t hz)
+{
+    int best = 1;
+    uint32_t dist = cb_freq[0] > hz ? cb_freq[0] - hz : hz - cb_freq[0];
+    for (int i = 1; i < 40; i++) {
+        uint32_t d = cb_freq[i] > hz ? cb_freq[i] - hz : hz - cb_freq[i];
+        if (d < dist) {
+            dist = d;
+            best = i + 1;
+        }
+    }
+    return best;
 }

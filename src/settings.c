@@ -30,7 +30,7 @@ static const vfo_t slot_defaults[NUM_BAND_SLOTS] = {
     {0, 7, 1500000}, {1, 0, 1800000}, {0, 7, 3150000}, {1, 0, 3500000}, {0, 7, 4500000},
     {1, 0, 5330500}, {0, 7, 6500000}, {1, 0, 7050000}, {0, 7, 9400000}, {1, 2, 10100000},
     {0, 7, 11500000}, {1, 2, 14270000}, {0, 7, 15500000}, {1, 2, 18068000}, {0, 7, 19500000},
-    {1, 2, 21000000}, {0, 7, 22500000}, {1, 2, 24890000}, {0, 7, 27500000}, {1, 2, 28000000},
+    {1, 2, 21000000}, {0, 7, 22500000}, {1, 2, 24890000}, {0, 7, 27135000}, {1, 2, 28000000},
     {0, 7, 30000000},
 };
 
@@ -533,6 +533,8 @@ int settings_load(void)
         if (band_slots[i].freq < 550000 || band_slots[i].freq > 30000000 ||
             band_slot_of(band_slots[i].freq) != i || band_slots[i].mode >= MODE_COUNT)
             band_slots[i] = slot_defaults[i];
+    if (band_slots[18].freq == 27500000)     /* old default: CB slot now channel 15, 27.135 MHz */
+        band_slots[18].freq = 27135000;
 
     if (ee_read(0x0540, &stock_settings, sizeof stock_settings) < 0 ||
         crc_words(&stock_settings, 16) != stock_settings.crc) {
