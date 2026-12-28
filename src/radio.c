@@ -282,6 +282,7 @@ static const struct { const char *label; lstr_t name; } key_fns[FN_COUNT] = {
     [FN_DEC] = {"DEC", L("CW DECODER", "ДЕКОДЕР")},
     [FN_MSG] = {"MSG", L("CW MESSAGES", "СООБЩЕНИЯ")},
     [FN_BCN] = {"BCN", L("CW BEACON", "МАЯК")},
+    [FN_SCAN] = {"SCAN", L("SCAN", "СКАН")},
 };
 
 static bool dirty = true;
@@ -289,6 +290,13 @@ static ui_state_t state = UI_MAIN;
 static bool menu_back;                       /* CSN / VER were opened from the SETTINGS menu */
 static bool ee_ok;                           /* stock work params valid at boot (VERSION screen) */
 static float smeter_lvl;                    /* stock 0x200006b8 smoothing state */
+/* Own: memory scan. */
+#define SCAN_DWELL_MS  400
+#define SCAN_SETTLE_MS 120
+#define SCAN_HOLD_MS   4000
+#define SCAN_THR_DEF   24
+static bool scan_on, scan_hold;
+static uint32_t scan_at, scan_mute_until;
 static int smeter_peak, smeter_hold;
 static uint16_t scope_state[SCOPE_COLS];     /* smoothed column heights (stock 0x20002408) */
 static uint32_t panel_until, popup_until, msgbox_until;   /* millis() deadlines, 0 = closed */
@@ -488,6 +496,8 @@ static void apply_freq(void);
 static void fm_enter(void);
 static void draw_list_title(const char *text, int pos, int n);
 static void toggle_vm(void);
+static void scan_stop(void);
+static void scan_toggle(void);
 
 /* FILT group of a mode, -1 for CW / CWR (they use CWF; the band-pass is not in their chain). */
 static int filt_group(int mode)
@@ -1133,6 +1143,7 @@ static int sql_level(void)
  * 500 ms: no carrier, the level drops between words). */
 static void squelch_poll(bool fresh, uint32_t now)
 {
+    uint32_t sql_now = now;
     static bool open = true;
     static uint32_t below_since;
     int thr = sql_level();
@@ -1152,7 +1163,7 @@ static void squelch_poll(bool fresh, uint32_t now)
                 open = false;
         }
     }
-    audio_set_sql_gate(open);
+    audio_set_sql_gate(open && !(scan_on && (int32_t)(sql_now - scan_mute_until) < 0));
 }
 
 /* Passband of the receiver for the S-meter: offsets from the LO in Hz, + = higher RF. The lowest
@@ -1673,6 +1684,71 @@ static void toggle_vm(void)
     memory_recall(ch);
 }
 
+/* ---- Memory scan (own). ---- */
+static void scan_stop(void)
+{
+    scan_on = false;
+    scan_hold = false;
+    dirty = true;
+}
+
+static int scan_thr(void)
+{
+    int t = sql_level();
+    return t > 0 ? t : SCAN_THR_DEF;
+}
+
+static void scan_next(uint32_t now)
+{
+    scan_hold = false;
+    memory_step(1);
+    scan_at = now + SCAN_DWELL_MS;
+    scan_mute_until = now + SCAN_SETTLE_MS;
+    dirty = true;
+}
+
+static void scan_toggle(void)
+{
+    if (scan_on) {
+        scan_stop();
+        return;
+    }
+    if (!memory_mode())
+        toggle_vm();
+    if (!memory_mode()) {
+        popup(TR("NO MEMORY", "НЕТ КАНАЛОВ"));
+        return;
+    }
+    uint32_t now = millis();
+    scan_on = true;
+    scan_hold = false;
+    memory_step(1);
+    scan_at = now + SCAN_DWELL_MS;
+    scan_mute_until = now + SCAN_SETTLE_MS;
+    popup(TR("SCAN", "СКАН"));
+    dirty = true;
+}
+
+static void scan_poll(bool fresh, uint32_t now)
+{
+    if (!scan_on)
+        return;
+    if (state != UI_MAIN || txing) {
+        scan_stop();
+        return;
+    }
+    if ((int32_t)(now - scan_at) < 0) {
+        if (!scan_hold && fresh && (int32_t)(now - scan_mute_until) >= 0 &&
+            spectrum_dbm() + 121.0f >= (float)scan_thr()) {
+            scan_hold = true;
+            scan_at = now + SCAN_HOLD_MS;
+            dirty = true;
+        }
+    } else {
+        scan_next(now);
+    }
+}
+
 /* ---- VERSION screen (own; stock VER only shows its version text): firmware version, build,
  * live state for diagnostics. Tune encoder scrolls, any key goes back (as stock). ---- */
 #ifndef FW_VERSION
@@ -1993,7 +2069,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -2091,6 +2167,7 @@ static const mitem_t mi_sys[] = {
     {L("BAND PUSH", "НАЖАТИЕ BAND"), MI_SET, &set_band_push},
     {L("TUNE PUSH", "НАЖАТИЕ TUNE"), MI_SET, &set_tune_push},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
+    {L("SCAN", "СКАН"), MI_SCAN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
 };
@@ -2178,7 +2255,7 @@ static const mitem_t *menu_item(void)
 static bool menu_opens(const mitem_t *it)
 {
     return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
-           it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG;
+           it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG || it->kind == MI_SCAN;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2745,6 +2822,10 @@ static void menu_activate(void)
         menu_back = true;
         open_version();
         break;
+    case MI_SCAN:
+        state = UI_MAIN;
+        scan_toggle();
+        break;
     case MI_TXCAL:
         open_txcal();
         break;
@@ -2950,6 +3031,7 @@ static void softkey(int k, bool lng)
     panel_until = millis() + PANEL_MS;  /* stays open unless the key leaves the main screen */
     switch (fn) {
     case FN_VM: toggle_vm(); break;
+    case FN_SCAN: scan_toggle(); break;
     case FN_AB:
         wp.cur_vfo = !wp.cur_vfo;
         if (!memory_mode())
@@ -3328,7 +3410,7 @@ static void draw(void)
         break;
     default:
         if (memory_mode())
-            draw_channel_tag("MEMO", wp.mem_ch, true);
+            draw_channel_tag(scan_on ? "SCAN" : "MEMO", wp.mem_ch, true);
         if (panel_until && now < panel_until) {
             draw_panel();
         } else if (disp_mode == 2) {
@@ -3566,8 +3648,11 @@ void radio_poll(void)
     }
 
     int d = input_encoder_delta(ENC_TUNE);
-    if (d)
+    if (d) {
+        if (scan_on)
+            scan_stop();
         tune(d, now);
+    }
 
     d = input_encoder_delta(ENC_AUX);
     if (d) {
@@ -3611,6 +3696,8 @@ void radio_poll(void)
         }
     }
     bool want_tx = ptt_state || cat_ptt() || ext_ptt;
+    if (want_tx && scan_on)
+        scan_stop();
     int m = cur()->mode;
     bool cw = m == MODE_CW || m == MODE_CWR;
     keyer_enable(cw && state == UI_MAIN);
@@ -3659,6 +3746,8 @@ void radio_poll(void)
             continue;
         if ((wp.flags & WP_FLAG_BEEP) && !txing)
             beep(2000, 20);
+        if (scan_on)
+            scan_stop();
         handle_key(ev);
     }
 
@@ -3678,6 +3767,7 @@ void radio_poll(void)
     if (fresh)
         waterfall_poll(now);
     squelch_poll(fresh, now);
+    scan_poll(fresh, now);
     cwdec_poll(now);
     if (dirty || (fresh && now - last_draw >= 40) || now - last_draw >= 200) {
         dirty = false;
