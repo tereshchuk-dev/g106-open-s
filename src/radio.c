@@ -54,6 +54,7 @@
 #include "bandplan.h"
 #include "waterfall.h"
 #include "adc.h"
+#include "emerg.h"
 
 #define F_MIN 550000u
 #define F_MAX 30000000u
@@ -74,7 +75,7 @@ static void draw_caption(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, t)) / 2, 49 + (15 - font8.height) / 2, t, false);
 }
 
-typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC } ui_state_t;
+typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC, UI_EMERG } ui_state_t;
 
 /* Bilingual string pair (EN / RU). */
 typedef struct { const char *s[LANG_COUNT]; } lstr_t;
@@ -299,6 +300,7 @@ static const struct { const char *label; lstr_t name; } key_fns[FN_COUNT] = {
     [FN_MSG] = {"MSG", L("CW MESSAGES", "СООБЩЕНИЯ")},
     [FN_BCN] = {"BCN", L("CW BEACON", "МАЯК")},
     [FN_SCAN] = {"SCAN", L("SCAN", "СКАН")},
+    [FN_EMERG] = {"EMRG", L("EMERG", "АВАРИИ")},
 };
 
 static bool dirty = true;
@@ -1954,6 +1956,41 @@ static void draw_version(void)
     draw_scrollbar(ver_top, VER_ROWS, VER_VIS);
 }
 
+/* ---- EMERGENCY screen (own): a non-erasable table of emergency frequencies (src/emerg.c).
+ * 5-row window; the dial moves the cursor, TUNE push applies the row (freq + mode, leaves memory
+ * mode), F1..F4 leave. PTT is not allowed here (as VERSION). ---- */
+#define EM_ROWS 5
+static int em_sel, em_top;
+
+static void open_emerg(void)
+{
+    em_sel = 0;
+    em_top = 0;
+    state = UI_EMERG;
+}
+
+static void draw_emerg(void)
+{
+    char t[40];
+    const char *name;
+    const char *hint = TR("F1 EXIT  DIAL SELECT", "F1 ВЫХОД  РУЧКА ВЫБОР");
+    lcd_clear();
+    draw_list_title(TR("EMERGENCY, kHz", "АВАРИЙНЫЕ, кГц"), 0, 0);
+    for (int r = 0; r < EM_ROWS && em_top + r < emerg_count; r++) {
+        int i = em_top + r;
+        name = TR(emerg_tab[i].en, emerg_tab[i].ru);
+        snprintf(t, sizeof t, "%lu  %s", (unsigned long)(emerg_tab[i].hz / 1000), name);
+        if (i == em_sel) {
+            lcd_fill(0, 12 + 9 * r, 123, 12 + 9 * r + 8, true);
+            lcd_text_f(&font8, 4, 12 + 9 * r, t, true);
+        } else {
+            lcd_text_f(&font8, 4, 12 + 9 * r, t, false);
+        }
+    }
+    draw_scrollbar(em_top, emerg_count, EM_ROWS);
+    lcd_text_f(&font8, (128 - lcd_text_width(&font8, hint)) / 2, 57, hint, false);
+}
+
 /* ---- TX IQ CAL (stock "SYSTEM CAL" -> "1.TX IQ CAL", 0x08032e00), opened from SETTINGS > CAL.
  * Stock edits the TX carrier-null DC offsets TXI / TXQ (settings +0x10 / +0x14, -1000000..1000000,
  * live in the DSP): TUNE push = I / Q, tune encoder = value x MAG, BAND- / BAND+ = MAG x1..x1000
@@ -2188,7 +2225,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_SCAN_CONT, MI_ADC } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_SCAN_CONT, MI_ADC, MI_EMERG } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -2293,6 +2330,7 @@ static const mitem_t mi_sys[] = {
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
     {L("ADC", "АЦП"), MI_ADC, NULL},
+    {L("EMERGENCY", "АВАРИИ"), MI_EMERG, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
 };
 static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
@@ -2390,7 +2428,7 @@ static bool menu_opens(const mitem_t *it)
 {
     return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
            it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG || it->kind == MI_SCAN ||
-           it->kind == MI_SCAN_CONT || it->kind == MI_ADC;
+           it->kind == MI_SCAN_CONT || it->kind == MI_ADC || it->kind == MI_EMERG;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2969,6 +3007,10 @@ static void menu_activate(void)
         state = UI_ADC;
         dirty = true;
         break;
+    case MI_EMERG:
+        menu_back = true;
+        open_emerg();
+        break;
     case MI_TXCAL:
         open_txcal();
         break;
@@ -3175,6 +3217,10 @@ static void softkey(int k, bool lng)
     switch (fn) {
     case FN_VM: toggle_vm(); break;
     case FN_SCAN: scan_toggle(); break;
+    case FN_EMERG:
+        menu_back = false;              /* opened from the soft key, not from the menu */
+        open_emerg();
+        break;
     case FN_AB:
         wp.cur_vfo = !wp.cur_vfo;
         if (!memory_mode())
@@ -3525,6 +3571,11 @@ static void draw(void)
         lcd_flush();
         return;
     }
+    if (state == UI_EMERG) {
+        draw_emerg();
+        lcd_flush();
+        return;
+    }
     if (state == UI_TXCAL) {
         draw_txcal();
         lcd_flush();
@@ -3731,6 +3782,20 @@ static void handle_key(int ev)
     } else if (state == UI_ADC) {
         if (!lng)
             state = UI_MAIN;
+    } else if (state == UI_EMERG) {
+        if (!lng && code == KEY_TUNE_PUSH) {
+            const emerg_t *e = &emerg_tab[em_sel];
+            if (memory_mode())
+                wp.flags &= ~WP_FLAG_MEMORY;
+            cur()->freq = e->hz;
+            radio_set_mode(e->mode);
+            apply_all();
+            state = UI_MAIN;
+            menu_back = false;
+        } else if (!lng && (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4)) {
+            state = menu_back ? UI_MENU : UI_MAIN;
+            menu_back = false;
+        }
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
             dialog_key(code);
@@ -3832,6 +3897,17 @@ static void tune(int d, uint32_t now)
     } else if (state == UI_VER) {
         int t = ver_top + (d > 0 ? 1 : -1);
         ver_top = t < 0 ? 0 : t > VER_ROWS - VER_VIS ? VER_ROWS - VER_VIS : t;
+    } else if (state == UI_EMERG) {
+        int s = em_sel + (d > 0 ? 1 : -1);
+        em_sel = s < 0 ? 0 : s > emerg_count - 1 ? emerg_count - 1 : s;
+        if (em_sel < em_top)
+            em_top = em_sel;
+        else if (em_sel >= em_top + EM_ROWS)
+            em_top = em_sel - EM_ROWS + 1;
+        if (em_top > emerg_count - EM_ROWS)
+            em_top = emerg_count > EM_ROWS ? emerg_count - EM_ROWS : 0;
+        if (em_top < 0)
+            em_top = 0;
     } else if (state == UI_CSN) {
         csn_dial(d);
     } else if (state == UI_KEYS) {

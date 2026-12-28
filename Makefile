@@ -15,6 +15,9 @@ STOCK_XGF := stock/G106Fw-V1.4b01.xgf
 STOCK     := stock/G106Fw-V1.4b01.bin
 STOCK_TX  := stock/G106Fw-V1.4b01.txall.bin
 SRCS     := $(wildcard src/*.c)
+ifeq ($(filter src/emerg.c,$(SRCS)),)
+SRCS     += src/emerg.c
+endif
 OBJS     := $(SRCS:src/%.c=$(BUILD)/%.o) $(BUILD)/stock_gfx.o
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
@@ -24,7 +27,7 @@ LDFLAGS  := $(ARCH) -T ld/g106_app.ld -nostartfiles --specs=nano.specs --specs=n
             -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
 LDLIBS   := -lm
 
-.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb FORCE
+.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb test-emerg FORCE
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).xgf
 
@@ -115,6 +118,11 @@ test-cessb: | $(BUILD)
 test-cb: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cb_test.c src/bandplan.c -lm -o $(BUILD)/cb_test
 	$(BUILD)/cb_test
+
+# Host test of the emergency frequency table (src/emerg.c): range, uniqueness, modes, RU block.
+test-emerg: | $(BUILD)
+	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/emerg_test.c src/emerg.c -o $(BUILD)/emerg_test
+	$(BUILD)/emerg_test
 
 # Host test of the S-meter level (src/spectrum.c): carriers, noise, neighbours, calibration.
 test-smeter: | $(BUILD)
