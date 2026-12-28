@@ -311,6 +311,7 @@ static float smeter_lvl;                    /* stock 0x200006b8 smoothing state 
 #define SCAN_SETTLE_MS 120
 #define SCAN_THR_DEF   24
 static bool scan_on, scan_paused;            /* paused = stopped on a station, waiting for F2/F4 */
+static bool scan_skip;                       /* F2 continue / F3 skip: ignore the station until the signal drops */
 static uint32_t scan_at, scan_mute_until;
 static int smeter_peak, smeter_hold;
 static uint16_t scope_state[SCOPE_COLS];     /* smoothed column heights (stock 0x20002408) */
@@ -1751,6 +1752,7 @@ static void scan_stop(void)
 {
     scan_on = false;
     scan_paused = false;
+    scan_skip = false;
     dirty = true;
 }
 
@@ -1792,6 +1794,7 @@ static void scan_start(bool cont)
     }
     scan_on = true;
     scan_paused = false;
+    scan_skip = cont;
     scan_set_freq(f, now);
 }
 
@@ -1849,11 +1852,16 @@ static void scan_poll(bool fresh, uint32_t now)
         return;
     }
     if ((int32_t)(now - scan_at) < 0) {
-        if (fresh && (int32_t)(now - scan_mute_until) >= 0 &&
-            spectrum_dbm() + 121.0f >= (float)scan_thr()) {
-            scan_on = false;
-            scan_paused = true;
-            dirty = true;
+        bool above = spectrum_dbm() + 121.0f >= (float)scan_thr();
+        if (fresh && (int32_t)(now - scan_mute_until) >= 0) {
+            if (scan_skip) {
+                if (!above)
+                    scan_skip = false;     /* left the band of the station we stopped on */
+            } else if (above) {
+                scan_on = false;
+                scan_paused = true;
+                dirty = true;
+            }
         }
     } else {
         scan_next(now);
@@ -3682,8 +3690,10 @@ static void handle_key(int ev)
             return;
         }
         if (code == KEY_F3) {
-            if (scan_on)
+            if (scan_on) {
                 scan_next(millis());
+                scan_skip = true;
+            }
             return;
         }
         if (code == KEY_F4) {
