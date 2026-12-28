@@ -33,7 +33,7 @@ $(BUILD)/main.o $(BUILD)/radio.o: FORCE
 FORCE:
 
 # VERSION screen: own version of the G106 OPEN S fork and the commit.
-FW_VERSION := v1.0.0
+FW_VERSION := v1.0.$(shell git rev-list --count v1.0.0..HEAD 2>/dev/null || echo 0)
 FW_COMMIT  := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
 $(BUILD)/radio.o: CFLAGS += -DFW_VERSION='"$(or $(FW_VERSION),dev)"' -DFW_COMMIT='"$(or $(FW_COMMIT),?)"'
 

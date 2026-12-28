@@ -310,7 +310,7 @@ static float smeter_lvl;                    /* stock 0x200006b8 smoothing state 
 #define SCAN_STEP      1000u
 #define SCAN_SETTLE_MS 120
 #define SCAN_THR_DEF   24
-static bool scan_on;
+static bool scan_on, scan_paused;            /* paused = stopped on a station, waiting for F2/F4 */
 static uint32_t scan_at, scan_mute_until;
 static int smeter_peak, smeter_hold;
 static uint16_t scope_state[SCOPE_COLS];     /* smoothed column heights (stock 0x20002408) */
@@ -515,6 +515,8 @@ static void toggle_vm(void);
 static void scan_stop(void);
 static void scan_toggle(void);
 static void scan_start(bool cont);
+static void scan_next(uint32_t now);
+static void scan_store(void);
 
 /* FILT group of a mode, -1 for CW / CWR (they use CWF; the band-pass is not in their chain). */
 static int filt_group(int mode)
@@ -1728,6 +1730,7 @@ static void toggle_vm(void)
 static void scan_stop(void)
 {
     scan_on = false;
+    scan_paused = false;
     dirty = true;
 }
 
@@ -1768,6 +1771,7 @@ static void scan_start(bool cont)
         return;
     }
     scan_on = true;
+    scan_paused = false;
     scan_set_freq(f, now);
 }
 
@@ -1790,6 +1794,32 @@ static void scan_next(uint32_t now)
     scan_set_freq(f, now);
 }
 
+/* F4 on the scan screen: store the current frequency in the first free memory channel.
+ * The scan state (paused) is left alone; the message box shows the channel number. */
+static void scan_store(void)
+{
+    static char scan_store_msg[16];
+    int ch = -1;
+    for (int i = 0; i < NUM_MEMORIES; i++) {
+        if (!MEM_VALID(memories[i])) {
+            ch = i;
+            break;
+        }
+    }
+    if (ch < 0) {
+        msgbox(TR("INFO", "ИНФО"), TR("MEMORY FULL", "ПАМЯТЬ ПОЛНА"));
+        return;
+    }
+    vfo_t rec = *cur();
+    rec.flags = (rec.flags & 0x00FF) | 0xAA00;
+    if (settings_write_memory(ch, &rec) < 0) {
+        msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
+        return;
+    }
+    snprintf(scan_store_msg, sizeof scan_store_msg, TR("CHANNEL %02d", "КАНАЛ %02d"), ch);
+    msgbox(TR("INFO", "ИНФО"), scan_store_msg);
+}
+
 static void scan_poll(bool fresh, uint32_t now)
 {
     if (!scan_on)
@@ -1802,7 +1832,7 @@ static void scan_poll(bool fresh, uint32_t now)
         if (fresh && (int32_t)(now - scan_mute_until) >= 0 &&
             spectrum_dbm() + 121.0f >= (float)scan_thr()) {
             scan_on = false;
-            popup(TR("STATION", "СТАНЦИЯ"));
+            scan_paused = true;
             dirty = true;
         }
     } else {
@@ -3390,23 +3420,30 @@ static int draw_rit(bool cwd)
     return x + w + 3;
 }
 
-/* Scan screen (own): band scan, range scale with the position marker and a hint. The mode line
- * 2 ("СКАН 40м") covers the VFO B row. No lcd_clear(): the top and the big frequency stay. */
+/* Scan screen (own): band scan, range scale with the position marker and the F-key hints.
+ * Line 2 shows "СКАН 40м" while scanning and "СТОП 40м" when stopped on a station (the paused
+ * state); the two font6 lines show the keys that work in each state. No lcd_clear(): the top and
+ * the big frequency stay. */
 static void draw_scan_screen(void)
 {
     char b[24];
     lcd_fill(0, 31, 127, 39, false);
     snprintf(b, sizeof b, "%s %s", TR("SCAN", "СКАН"), bandscan_name(scan_band, ui_lang));
+    if (scan_paused) {
+        snprintf(b, sizeof b, "%s %s", TR("STOP", "СТОП"), bandscan_name(scan_band, ui_lang));
+    }
     lcd_text_f(&font8, 3, 31, b, false);
     uint32_t lo = bandscan_lo(scan_band), hi = bandscan_hi(scan_band);
-    lcd_rect(4, 44, 123, 48, true);
+    lcd_rect(4, 40, 123, 44, true);
     if (hi > lo) {
         uint32_t f = cur()->freq < lo ? lo : cur()->freq > hi ? hi : cur()->freq;
         int x = 4 + (int)((uint64_t)(f - lo) * 119u / (hi - lo));
-        lcd_fill(x - 1, 43, x + 1, 49, true);
+        lcd_fill(x - 1, 39, x + 1, 45, true);
     }
-    const char *hint = TR("ANY KEY = STOP", "ЛЮБАЯ КНОПКА - СТОП");
-    lcd_text_f(&font6, (128 - lcd_text_width(&font6, hint)) / 2, 56, hint, false);
+    const char *h1 = scan_paused ? TR("F2 CONTINUE", "F2 ПРОДОЛЖИТЬ") : TR("F1 STOP  F3 SKIP", "F1 СТОП  F3 ПРОПУСК");
+    const char *h2 = TR("F4 STORE", "F4 ЗАПОМНИТЬ");
+    lcd_text_f(&font6, (128 - lcd_text_width(&font6, h1)) / 2, 49, h1, false);
+    lcd_text_f(&font6, (128 - lcd_text_width(&font6, h2)) / 2, 57, h2, false);
 }
 
 static void draw_adc(void)
@@ -3542,8 +3579,10 @@ static void draw(void)
             draw_smeter();              /* own: the squelch arrow moves while editing */
         break;
     default:
-        if (scan_on) {
+        if (scan_on || scan_paused) {
             draw_scan_screen();
+            if (state == UI_MSGBOX)
+                draw_msgbox();
             break;
         }
         if (memory_mode())
@@ -3609,6 +3648,29 @@ static void handle_key(int ev)
 {
     int code = KEY_CODE(ev);
     bool lng = ev & KEY_LONG;
+
+    /* Scan screen keys: F1 stop, F2 continue, F3 skip, F4 store. Short presses only; they are
+     * handled before the usual F-key (soft-key panel / page) handling. */
+    if (state == UI_MAIN && (scan_on || scan_paused) && !lng) {
+        if (code == KEY_F1) {
+            scan_stop();
+            return;
+        }
+        if (code == KEY_F2) {
+            if (scan_paused)
+                scan_start(true);
+            return;
+        }
+        if (code == KEY_F3) {
+            if (scan_on)
+                scan_next(millis());
+            return;
+        }
+        if (code == KEY_F4) {
+            scan_store();
+            return;
+        }
+    }
 
     if (state == UI_FM) {
         fm_key(code);
@@ -3807,7 +3869,7 @@ void radio_poll(void)
 
     int d = input_encoder_delta(ENC_TUNE);
     if (d) {
-        if (scan_on)
+        if (scan_on || scan_paused)
             scan_stop();
         tune(d, now);
     }
@@ -3854,7 +3916,7 @@ void radio_poll(void)
         }
     }
     bool want_tx = ptt_state || cat_ptt() || ext_ptt;
-    if (want_tx && scan_on)
+    if (want_tx && (scan_on || scan_paused))
         scan_stop();
     int m = cur()->mode;
     bool cw = m == MODE_CW || m == MODE_CWR;
@@ -3904,8 +3966,12 @@ void radio_poll(void)
             continue;
         if ((wp.flags & WP_FLAG_BEEP) && !txing)
             beep(2000, 20);
-        if (scan_on)
-            scan_stop();
+        if (scan_on || scan_paused) {
+            int kc = KEY_CODE(ev);
+            bool scan_fkey = kc == KEY_F1 || kc == KEY_F2 || kc == KEY_F3 || kc == KEY_F4;
+            if (!scan_fkey)
+                scan_stop();              /* any other key leaves the scan screen */
+        }
         handle_key(ev);
     }
 
