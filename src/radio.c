@@ -3362,6 +3362,9 @@ static void draw_fm(void)
     lcd_text_f(&font8, 0, 0, TR("FM RADIO", "FM РАДИО"), false);
     if (fm_seek_dir)
         lcd_text_f(&font8, 54, 0, TR("SEEK", "ПОИСК"), false);
+    const char *ps = fm_rds_ps();
+    if (ps[0] && !fm_seek_dir)
+        lcd_text_f(&font8, 128 - lcd_text_width(&font8, ps), 0, ps, false);
     snprintf(s, sizeof s, "%3lu", (unsigned long)(wp.fm_freq / 1000000));
     lcd_text_f(&font_fm, 0, 15, s, false);
     snprintf(s, sizeof s, "%lu", (unsigned long)(wp.fm_freq / 100000 % 10));
@@ -3959,6 +3962,8 @@ void radio_poll(void)
 
     if (state == UI_FM) {
         fm_seek_poll(now);
+        if (fm_rds_poll(now))
+            dirty = true;
         if (dirty || now - last_draw >= 200) {
             dirty = false;
             last_draw = now;
