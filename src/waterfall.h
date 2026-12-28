@@ -1,6 +1,8 @@
 /* Waterfall: a 2D history of the spectrum scope (2D "водопад"), shown in BIG SCOPE when the
  * own WATERFALL setting is on. One row every WF_MS from the current scope columns, WF_ROWS rows
- * deep, drawn as ordered (Bayer) dithering in the 16-pixel strip under the scope. */
+ * deep, drawn as ordered (Bayer) dithering in the 14-row strip under the scope. Noise floor is
+ * clamped: values at or below WF_FLOOR stay black, then each WF_STEP of amplitude adds one of
+ * the 4 Bayer intensity levels (1=25%, 2=50%, 3=75%, 4=100%). */
 #ifndef WATERFALL_H
 #define WATERFALL_H
 

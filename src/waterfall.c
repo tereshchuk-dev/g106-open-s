@@ -20,6 +20,9 @@ void waterfall_poll(uint32_t now_ms)
     }
 }
 
+#define WF_FLOOR 10
+#define WF_STEP  5
+
 void waterfall_draw(int y0, int h)
 {
     static const uint8_t bayer[2][2] = {{0, 2}, {3, 1}};
@@ -29,7 +32,8 @@ void waterfall_draw(int y0, int h)
         const uint8_t *row = wf[(head - i + WF_ROWS) % WF_ROWS];
         int y = y0 + i;
         for (int x = 0; x < SCOPE_COLS; x++) {
-            int t = row[x] / 8;
+            int v = (int)row[x] - WF_FLOOR;
+            int t = v > 0 ? v / WF_STEP : 0;
             if (t > 4)
                 t = 4;
             if (bayer[y & 1][x & 1] < t)

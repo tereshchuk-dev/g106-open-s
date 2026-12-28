@@ -3336,10 +3336,10 @@ static void draw(void)
              * line 2 is taken by a popup, CW decoder, RIT or MEMO tag). */
             bool line2 = (popup_until && now < popup_until) || cwd || rit || sending || memory_mode();
             if (waterfall && !line2) {
-                /* Own: waterfall takes the 16-row strip under the scope, S-meter at y 31. */
+                /* Own: waterfall takes the 14-row strip under the scope, S-meter at y 31. */
                 draw_smeter_at(31);
-                draw_scope(47, 10);
-                waterfall_draw(48, 16);
+                draw_scope(49, 12);
+                waterfall_draw(50, 14);
                 draw_center_tick(37, 63);
             } else {
                 draw_smeter_at(line2 ? 42 : 31);
