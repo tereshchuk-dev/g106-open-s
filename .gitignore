@@ -7,3 +7,6 @@ stock/
 
 # local reverse-engineering workspace: Ghidra project, decompiled stock code, RAM/EEPROM dumps
 re/
+
+# graphify code graph (local analysis artifact)
+graphify-out/
