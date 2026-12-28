@@ -162,6 +162,8 @@ int settings_save_param2(void)
 #define OWN_MAGICO  0x4F504F47u     /* "GOPO": v23, 64 bytes, CRC over 15 words (+ S-METER CAL in word 13); "GOPN" = v1 */
 #define OWN_MAGICP  0x50504F47u     /* "GOPP": v24, 64 bytes, CRC over 15 words (+ WATERFALL in the former pad23) */
 #define OWN_MAGICQ  0x51504F47u     /* "GOPQ": v25, 64 bytes, CRC over 15 words (+ NOTCH, NB, NOTCH_HZ in the former pad24/rsv) */
+#define OWN_MAGICR  0x52504F47u     /* "GOPR": v26, 80 bytes, CRC over 19 words (word 19 = crc2):
+                                       + scan dwell / hold / level / channel mask */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
@@ -207,9 +209,17 @@ typedef struct {
     uint8_t pad25;
     uint16_t notch_hz;          /* v25: notch frequency, Hz */
     uint32_t crc;               /* v12+: word 15 */
+    uint16_t scan_dwell_ms;     /* v26: 200..2000 ms */
+    uint8_t scan_hold_s;        /* v26: 1..20 s */
+    uint8_t scan_level;         /* v26: 0 = by squelch, 1..SCAN_LEVEL_MAX */
+    uint8_t scan_mask[7];       /* v26: 50 bits, 1 = channel in scan */
+    uint8_t pad27;
+    uint32_t crc2;              /* v26: word 19, CRC over 19 words */
 } own_block_t;
-_Static_assert(sizeof(own_block_t) == 64, "own block = two EEPROM pages");
+_Static_assert(sizeof(own_block_t) == 80, "own block = 80 bytes (v26)");
 _Static_assert(__builtin_offsetof(own_block_t, crc_v11) == 28, "v1..v11 layout");
+_Static_assert(__builtin_offsetof(own_block_t, crc) == 60, "v12..v25 crc word 15");
+_Static_assert(__builtin_offsetof(own_block_t, crc2) == 76, "v26 crc2 word 19");
 
 /* Own settings: defaults in own_defaults() (boot and factory reset). */
 uint8_t filt_hi[FILT_COUNT];
@@ -246,6 +256,15 @@ int16_t beacon_pause;
 uint8_t waterfall;
 uint8_t notch_on, notch_q, nb_on, nb_level;
 int16_t notch_hz;
+uint16_t scan_dwell_ms;
+uint8_t scan_hold_s, scan_level;
+uint8_t scan_mask[7];
+
+/* Memory scan channel mask: 1 = the channel takes part in the scan. */
+bool scan_ch_allowed(int ch)
+{
+    return ch >= 0 && ch < NUM_MEMORIES && ((scan_mask[ch >> 3] >> (ch & 7)) & 1);
+}
 
 /* Soft-key sets, own EEPROM block at 0x1E00: magic, function numbers, CRC over 19 words. */
 #define EE_KEYS    0x1E00
@@ -364,6 +383,12 @@ static void own_defaults(void)
     notch_hz = 1000;
     nb_on = 0;
     nb_level = 5;
+    scan_dwell_ms = 400;
+    scan_hold_s = 4;
+    scan_level = 0;
+    for (int k = 0; k < 7; k++)
+        scan_mask[k] = 0xFF;
+    scan_mask[6] = 0x03;
 }
 
 /* Stored code of each NFM_DEV_*: 0 / 1 were 2.5 / 5 kHz before the steps between them came. */
@@ -371,7 +396,7 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICQ, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICR, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
@@ -379,8 +404,15 @@ int settings_save_own(void)
                        band_label, auto_mode, step_dot, cessb_level, band_push, tune_push,
                        band_region, beacon_msg, (uint16_t)beacon_pause, smeter_cal, waterfall,
                        (uint8_t)((notch_on ? 0x80 : 0) | (notch_q & 0x7F)),
-                       (uint8_t)((nb_on ? 0x80 : 0) | (nb_level & 0x7F)), 0, (uint16_t)notch_hz, 0};
+                       (uint8_t)((nb_on ? 0x80 : 0) | (nb_level & 0x7F)), 0, (uint16_t)notch_hz, 0,
+                       0, 0, 0, {0}, 0, 0};                 /* crc, then v26: dwell, hold, level, mask, pad27, crc2 */
+    own.scan_dwell_ms = scan_dwell_ms;
+    own.scan_hold_s = scan_hold_s;
+    own.scan_level = scan_level;
+    memcpy(own.scan_mask, scan_mask, 7);
+    own.pad27 = 0;
     own.crc = crc_words(&own, 15);
+    own.crc2 = crc_words(&own, 19);                  /* after crc: covers word 19 too */
     return ee_write(EE_OWN, &own, sizeof own);
 }
 
@@ -536,7 +568,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v25 = own.magic == OWN_MAGICQ && crc_words(&own, 15) == ow[15];
+        bool v26 = own.magic == OWN_MAGICR && crc_words(&own, 19) == ow[19];
+        bool v25 = v26 || (own.magic == OWN_MAGICQ && crc_words(&own, 15) == ow[15]);
         bool v24 = v25 || (own.magic == OWN_MAGICP && crc_words(&own, 15) == ow[15]);
         bool v23 = v24 || (own.magic == OWN_MAGICO && crc_words(&own, 15) == ow[15]);
         bool v22 = v23 || (own.magic == OWN_MAGICM && crc_words(&own, 15) == ow[15]);
@@ -655,6 +688,14 @@ int settings_load(void)
             notch_hz = own.notch_hz;
             if (notch_hz < NOTCH_HZ_MIN || notch_hz > NOTCH_HZ_MAX)
                 notch_hz = 1000;
+        }
+        if (v26) {
+            scan_dwell_ms = own.scan_dwell_ms >= SCAN_DWELL_MIN && own.scan_dwell_ms <= SCAN_DWELL_MAX
+                            ? own.scan_dwell_ms : 400;
+            scan_hold_s = own.scan_hold_s >= SCAN_HOLD_MIN && own.scan_hold_s <= SCAN_HOLD_MAX ? own.scan_hold_s : 4;
+            scan_level = own.scan_level <= SCAN_LEVEL_MAX ? own.scan_level : 0;
+            memcpy(scan_mask, own.scan_mask, 7);
+            scan_mask[6] &= 0x03;                   /* channels 48..49 only */
         }
     }
     if (own_ok) {

@@ -176,6 +176,19 @@ extern uint8_t waterfall;
 extern uint8_t notch_on, notch_q, nb_on, nb_level;
 extern int16_t notch_hz;
 
+/* Own: memory scan (own block v26). Dwell = time on one channel (then step on), hold = pause
+ * after the squelch drops back, both in ms / s; LEVEL 0 = by squelch, 1..SCAN_LEVEL_MAX = fixed
+ * S-meter threshold (the squelch is ignored). scan_mask: one bit per memory (50 bits). */
+#define SCAN_DWELL_MIN 200
+#define SCAN_DWELL_MAX 2000
+#define SCAN_HOLD_MIN  1
+#define SCAN_HOLD_MAX  20
+#define SCAN_LEVEL_MAX 60
+extern uint16_t scan_dwell_ms;
+extern uint8_t scan_hold_s, scan_level;
+extern uint8_t scan_mask[7];
+bool scan_ch_allowed(int ch);
+
 /* Own: soft keys, a set of 6 pages x 4 keys per mode group, own EEPROM block at 0x1E00. The numbers
  * are stored: append only. */
 enum {

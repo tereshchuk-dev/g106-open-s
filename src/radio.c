@@ -219,6 +219,9 @@ static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d"
 /* Own impulse noise blanker (noiseblank.c): on / off and threshold level (k = 1.5 + 0.5 * level). */
 static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
 static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
+static const setting_t set_scan_dwell = {SCAN_DWELL_MIN, SCAN_DWELL_MAX, "SCAN TIME:", "%M", NULL, NULL, &scan_dwell_ms, 2, ST_OWN};
+static const setting_t set_scan_hold = {SCAN_HOLD_MIN, SCAN_HOLD_MAX, "SCAN HOLD:", "%S", NULL, NULL, &scan_hold_s, 1, ST_OWN};
+static const setting_t set_scan_level = {0, SCAN_LEVEL_MAX, "SCAN LEVEL:", "%a", NULL, NULL, &scan_level, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
 /* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
 static const char *const band_push_names[] = {"BAND", "CURSOR"};
@@ -298,9 +301,7 @@ static bool menu_back;                       /* CSN / VER were opened from the S
 static bool ee_ok;                           /* stock work params valid at boot (VERSION screen) */
 static float smeter_lvl;                    /* stock 0x200006b8 smoothing state */
 /* Own: memory scan. */
-#define SCAN_DWELL_MS  400
 #define SCAN_SETTLE_MS 120
-#define SCAN_HOLD_MS   4000
 #define SCAN_THR_DEF   24
 static bool scan_on, scan_hold;
 static uint32_t scan_at, scan_mute_until;
@@ -1720,6 +1721,8 @@ static void scan_stop(void)
 
 static int scan_thr(void)
 {
+    if (scan_level > 0)
+        return scan_level;
     int t = sql_level();
     return t > 0 ? t : SCAN_THR_DEF;
 }
@@ -1728,7 +1731,14 @@ static void scan_next(uint32_t now)
 {
     scan_hold = false;
     memory_step(1);
-    scan_at = now + SCAN_DWELL_MS;
+    for (int n = 0; n < 100 && !scan_ch_allowed(wp.mem_ch); n++)
+        memory_step(1);
+    if (!scan_ch_allowed(wp.mem_ch)) {
+        scan_stop();
+        popup(TR("NO CHANNELS", "НЕТ КАНАЛОВ"));
+        return;
+    }
+    scan_at = now + scan_dwell_ms;
     scan_mute_until = now + SCAN_SETTLE_MS;
     dirty = true;
 }
@@ -1745,11 +1755,21 @@ static void scan_toggle(void)
         popup(TR("NO MEMORY", "НЕТ КАНАЛОВ"));
         return;
     }
+    bool any = false;
+    for (int c = 0; c < NUM_MEMORIES; c++)
+        if (MEM_VALID(memories[c]) && scan_ch_allowed(c)) {
+            any = true;
+            break;
+        }
+    if (!any) {
+        popup(TR("NO CHANNELS", "НЕТ КАНАЛОВ"));
+        return;
+    }
     uint32_t now = millis();
     scan_on = true;
     scan_hold = false;
     memory_step(1);
-    scan_at = now + SCAN_DWELL_MS;
+    scan_at = now + scan_dwell_ms;
     scan_mute_until = now + SCAN_SETTLE_MS;
     popup(TR("SCAN", "СКАН"));
     dirty = true;
@@ -1767,7 +1787,7 @@ static void scan_poll(bool fresh, uint32_t now)
         if (!scan_hold && fresh && (int32_t)(now - scan_mute_until) >= 0 &&
             spectrum_dbm() + 121.0f >= (float)scan_thr()) {
             scan_hold = true;
-            scan_at = now + SCAN_HOLD_MS;
+            scan_at = now + (uint32_t)scan_hold_s * 1000;
             dirty = true;
         }
     } else {
@@ -2198,11 +2218,18 @@ static const mitem_t mi_sys[] = {
     {L("BAND PUSH", "НАЖАТИЕ BAND"), MI_SET, &set_band_push},
     {L("TUNE PUSH", "НАЖАТИЕ TUNE"), MI_SET, &set_tune_push},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
-    {L("SCAN", "СКАН"), MI_SCAN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
 };
 static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
+
+static const mitem_t mi_scan[] = {
+    {L("START", "СТАРТ"), MI_SCAN, NULL},
+    {L("TIME", "ВРЕМЯ КАНАЛА"), MI_SET, &set_scan_dwell},
+    {L("HOLD", "ПАУЗА СИГНАЛА"), MI_SET, &set_scan_hold},
+    {L("LEVEL", "ПОРОГ"), MI_SET, &set_scan_level},
+};
+static const mcat_t cat_scan = MCAT("SCAN", "СКАН", mi_scan);
 
 static const mitem_t mi_cal[] = {
     {L("TX IQ CAL", "КАЛ. TX IQ"), MI_TXCAL, NULL},
@@ -2211,11 +2238,12 @@ static const mitem_t mi_cal[] = {
 };
 static const mcat_t cat_cal = MCAT("CALIBRATION", "КАЛИБРОВКА", mi_cal);
 
-#define MENU_CATS    6
-#define MENU_CAT_CAL 5
+#define MENU_CATS    7
+#define MENU_CAT_SCAN 5
+#define MENU_CAT_CAL 6
 #define MENU_ROWS    5
 static const mcat_t *const menu_cats[MENU_CATS] = {
-    &cat_rx, &cat_tx, &cat_cw, &cat_disp, &cat_sys, &cat_cal
+    &cat_rx, &cat_tx, &cat_cw, &cat_disp, &cat_sys, &cat_scan, &cat_cal
 };
 
 static int menu_root_sel, menu_root_top;
