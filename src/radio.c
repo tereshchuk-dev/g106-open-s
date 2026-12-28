@@ -1234,6 +1234,24 @@ static void draw_smeter(void)
     draw_smeter_at(42);
 }
 
+/* Centre marker column: x 63, CW/CWR shifted by the tone (same math as the scope marker). */
+static int scope_marker_x(void)
+{
+    int off = (int)(stock_settings.cw_tone * 128.0f * (scope_zoom / 10.0f) / 48000.0f + 0.5f);
+    return 63 + (cur()->mode == MODE_CW ? off : cur()->mode == MODE_CWR ? -off : 0);
+}
+
+/* Own: persistent centre tick for the BIG SCOPE + waterfall layout — check mark (5/3/1 px in the
+ * top 3 spectrum rows) plus a bar down through the spectrum and the waterfall to y 63. */
+static void draw_center_tick(int top, int bottom)
+{
+    int m = scope_marker_x();
+    lcd_hline(m - 2, m + 2, top, true);
+    lcd_hline(m - 1, m + 1, top + 1, true);
+    lcd_pixel(m, top + 2, true);
+    lcd_fill(m, top + 4, m, bottom, true);
+}
+
 /* Stock scope 0x0802f4f0: columns smoothed 0.2 new + 0.8 old, filled from the bottom.
  * Tuning marker with stock timing: shown for 50 scope draws after the frequency changes (stock
  * counter 0x20000338), at x 63 (CW/CWR: shifted by the tone). Deviation (user request): a plain
@@ -1257,8 +1275,7 @@ static void draw_scope(int bottom, int height)
     }
     if (marker_left > 0) {
         marker_left--;
-        int off = (int)(stock_settings.cw_tone * 128.0f * (scope_zoom / 10.0f) / 48000.0f + 0.5f);
-        int m = 63 + (cur()->mode == MODE_CW ? off : cur()->mode == MODE_CWR ? -off : 0);
+        int m = scope_marker_x();
         lcd_fill(m, bottom - height, m, bottom, true);
     }
 }
@@ -3323,6 +3340,7 @@ static void draw(void)
                 draw_smeter_at(31);
                 draw_scope(47, 10);
                 waterfall_draw(48, 16);
+                draw_center_tick(37, 63);
             } else {
                 draw_smeter_at(line2 ? 42 : 31);
                 draw_scope(63, line2 ? 15 : 26);
