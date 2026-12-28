@@ -440,6 +440,14 @@ static bool txing;
 static bool ext_ptt;            /* PC4 (rear connector PTT line, active low), debounced; see radio_poll */
 static uint16_t adc_raw3, adc_rawvref, adc_rawtemp, adc_rawvbat;
 
+/* PA3 (supply sense) in volts, from the 1.21 V internal reference sampled next to it. */
+static float adc_pa3_volts(void)
+{
+    return adc_rawvref ? 1.21f * (float)adc_raw3 / (float)adc_rawvref : 0.0f;
+}
+
+#define SUPPLY_DIV 11.0f   /* калибровка делителя 1:11 — уточним по замеру */
+
 /* Own RIT / XIT: one offset for the receiver (RIT), the transmitter (XIT) or both; the dial frequency
  * stays. While one of them is on the tune encoder turns the offset; switching both off zeroes it, and
  * it is never stored. It belongs to the VFO / memory channel, frequency and mode it was switched on
@@ -1278,6 +1286,32 @@ static void draw_smeter_at(int y0)
 static void draw_smeter(void)
 {
     draw_smeter_at(42);
+}
+
+/* Own: SWR line shown in place of the S-meter while TX (PA3 senses the TX output swing). */
+static void draw_swr_at(int y0)
+{
+    char t[16];
+    float u = adc_pa3_volts();
+    if (u < 0.05f)
+        snprintf(t, sizeof t, "%s", TR("SWR --", "КСВ --"));
+    else
+        snprintf(t, sizeof t, "%s %.1f", TR("SWR", "КСВ"), (double)(1.0f + 9.0f * u / 3.3f));
+    lcd_text_f(&font8, 3, y0, t, false);
+}
+
+/* Own: supply voltage in the top line, right end. Skipped without a reference reading and when
+ * the right-edge icons (QSK x109 w17, SPLIT x86 w18) leave no room for it. Returns its width (0 =
+ * not drawn), so the band label can keep clear of it. */
+static int draw_supply(void)
+{
+    if (!adc_rawvref || (wp.flags & WP_FLAG_QSK) || (wp.flags & WP_FLAG_SPLIT))
+        return 0;
+    char t[16];
+    snprintf(t, sizeof t, "%.1f%s", (double)(adc_pa3_volts() * SUPPLY_DIV), TR("V", "В"));
+    int w = lcd_text_width(&font8, t);
+    lcd_text_f(&font8, 128 - w, 1, t, false);
+    return w;
 }
 
 /* Centre marker column: x 63, CW/CWR shifted by the tone (same math as the scope marker). */
@@ -3344,7 +3378,7 @@ static void draw_fm(void)
 /* Own band label (SETTINGS > DISPLAY > BAND LABEL) of the frequency on the main line: top right
  * corner; the icons there keep their stock places, so the label takes the rightmost gap that is
  * wide enough. No gap: right end of line 2 if that is free (`line2`). */
-static void draw_band_label(const vfo_t *v, bool line2)
+static void draw_band_label(const vfo_t *v, bool line2, int w_volt)
 {
     char t[16];
     int seg = band_label ? bandplan_find(v->freq) : -1;
@@ -3362,7 +3396,7 @@ static void draw_band_label(const vfo_t *v, bool line2)
         {75, icon_cat.w, cat_link()}, {63, icon_x63.w, wp.flags & WP_FLAG_LOCK},
         {50, icon_x50.w, v->flags & 1}, {26, 18, true},   /* the last one = mode name */
     };
-    int right = 128;                    /* first column not available */
+    int right = w_volt ? 128 - w_volt - 2 : 128;  /* first column not available */
     for (unsigned i = 0; i < sizeof icon / sizeof icon[0]; i++) {
         if (!icon[i].on)
             continue;
@@ -3523,7 +3557,8 @@ static void draw(void)
         if (rit)
             draw_rit(false);
     }
-    draw_band_label(v, disp_mode != 2 && !cwd && !rit && !sending && !memory_mode() && state != UI_MW && state != UI_MC);
+    int w_volt = draw_supply();         /* own: supply voltage, top right */
+    draw_band_label(v, disp_mode != 2 && !cwd && !rit && !sending && !memory_mode() && state != UI_MW && state != UI_MC, w_volt);
 
     switch (state) {
     case UI_MW:
@@ -3556,17 +3591,30 @@ static void draw(void)
             bool line2 = (popup_until && now < popup_until) || cwd || rit || sending || memory_mode();
             if (waterfall && !line2) {
                 /* Own: waterfall takes the 14-row strip under the scope, S-meter at y 31. */
-                draw_smeter_at(31);
+                if (txing)
+                    draw_swr_at(31);
+                else
+                    draw_smeter_at(31);
                 draw_scope(49, 12);
                 waterfall_draw(50, 14);
                 draw_center_tick(37, 63);
             } else {
-                draw_smeter_at(line2 ? 42 : 31);
+                int y = line2 ? 42 : 31;
+                if (txing)
+                    draw_swr_at(y);
+                else
+                    draw_smeter_at(y);
                 draw_scope(63, line2 ? 15 : 26);
             }
         } else {
-            if (disp_mode == 0)
-                draw_smeter();
+            if (disp_mode == 0) {
+                if (txing)
+                    draw_swr_at(42);
+                else
+                    draw_smeter();
+            } else if (txing) {
+                draw_swr_at(42);        /* disp_mode 1: no S-meter, SWR over the spectrum */
+            }
             draw_scope(63, disp_mode == 0 ? 15 : 22);
         }
         if (state == UI_MSGBOX)
