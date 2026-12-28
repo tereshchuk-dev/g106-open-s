@@ -74,7 +74,7 @@ static void draw_caption(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, t)) / 2, 49 + (15 - font8.height) / 2, t, false);
 }
 
-typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC } ui_state_t;
+typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC, UI_SCH } ui_state_t;
 
 /* Bilingual string pair (EN / RU). */
 typedef struct { const char *s[LANG_COUNT]; } lstr_t;
@@ -306,6 +306,7 @@ static float smeter_lvl;                    /* stock 0x200006b8 smoothing state 
 #define SCAN_THR_DEF   24
 static bool scan_on, scan_hold;
 static uint32_t scan_at, scan_mute_until;
+static int sch_sel, sch_top;                  /* SCAN > CHANNELS list: cursor and first row */
 static int smeter_peak, smeter_hold;
 static uint16_t scope_state[SCOPE_COLS];     /* smoothed column heights (stock 0x20002408) */
 static uint32_t panel_until, popup_until, msgbox_until;   /* millis() deadlines, 0 = closed */
@@ -508,6 +509,7 @@ static void draw_list_title(const char *text, int pos, int n);
 static void toggle_vm(void);
 static void scan_stop(void);
 static void scan_toggle(void);
+static int scan_neighbor(int ch, int dir);
 
 /* FILT group of a mode, -1 for CW / CWR (they use CWF; the band-pass is not in their chain). */
 static int filt_group(int mode)
@@ -1729,6 +1731,21 @@ static int scan_thr(void)
     return t > 0 ? t : SCAN_THR_DEF;
 }
 
+/* Nearest valid and scan-enabled channel in direction dir (full circle -> -1). memory_find probes
+ * the channel it is given, so the search starts one channel away. */
+static int scan_neighbor(int ch, int dir)
+{
+    int c = ch;
+    for (int k = 0; k < NUM_MEMORIES; k++) {
+        c = memory_find(wrap_ch(c + dir), dir);
+        if (c < 0 || c == ch)
+            return -1;
+        if (scan_ch_allowed(c))
+            return c;
+    }
+    return -1;
+}
+
 static void scan_next(uint32_t now)
 {
     scan_hold = false;
@@ -1737,7 +1754,7 @@ static void scan_next(uint32_t now)
         memory_step(1);
     if (!scan_ch_allowed(wp.mem_ch)) {
         scan_stop();
-        popup(TR("NO CHANNELS", "НЕТ КАНАЛОВ"));
+        msgbox(TR("SCAN", "СКАН"), TR("NO MEMORY CHANNELS", "НЕТ КАНАЛОВ ПАМЯТИ"));
         return;
     }
     scan_at = now + scan_dwell_ms;
@@ -1754,7 +1771,7 @@ static void scan_toggle(void)
     if (!memory_mode())
         toggle_vm();
     if (!memory_mode()) {
-        popup(TR("NO MEMORY", "НЕТ КАНАЛОВ"));
+        msgbox(TR("SCAN", "СКАН"), TR("NO MEMORY CHANNELS", "НЕТ КАНАЛОВ ПАМЯТИ"));
         return;
     }
     bool any = false;
@@ -1764,7 +1781,7 @@ static void scan_toggle(void)
             break;
         }
     if (!any) {
-        popup(TR("NO CHANNELS", "НЕТ КАНАЛОВ"));
+        msgbox(TR("SCAN", "СКАН"), TR("NO MEMORY CHANNELS", "НЕТ КАНАЛОВ ПАМЯТИ"));
         return;
     }
     uint32_t now = millis();
@@ -2117,7 +2134,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_ADC } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_SCAN_CH, MI_ADC } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -2231,6 +2248,7 @@ static const mitem_t mi_scan[] = {
     {L("TIME", "ВРЕМЯ КАНАЛА"), MI_SET, &set_scan_dwell},
     {L("HOLD", "ПАУЗА СИГНАЛА"), MI_SET, &set_scan_hold},
     {L("LEVEL", "ПОРОГ"), MI_SET, &set_scan_level},
+    {L("CHANNELS", "КАНАЛЫ"), MI_SCAN_CH, NULL},
 };
 static const mcat_t cat_scan = MCAT("SCAN", "СКАН", mi_scan);
 
@@ -2318,7 +2336,7 @@ static bool menu_opens(const mitem_t *it)
 {
     return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
            it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG || it->kind == MI_SCAN ||
-           it->kind == MI_ADC;
+           it->kind == MI_SCAN_CH || it->kind == MI_ADC;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2889,6 +2907,12 @@ static void menu_activate(void)
         state = UI_MAIN;
         scan_toggle();
         break;
+    case MI_SCAN_CH:
+        sch_sel = wp.mem_ch < NUM_MEMORIES ? wp.mem_ch : 0;
+        sch_top = sch_sel >= MENU_ROWS ? sch_sel - MENU_ROWS + 1 : 0;
+        state = UI_SCH;
+        dirty = true;
+        break;
     case MI_ADC:
         state = UI_ADC;
         dirty = true;
@@ -3367,6 +3391,70 @@ static int draw_rit(bool cwd)
     return x + w + 3;
 }
 
+/* ---- SCAN > CHANNELS (own): include / exclude memory channels of the scan. Tune encoder = cursor,
+ * F4 / TUNE push = toggle the channel bit, F1 = back to the menu. ---- */
+static void sch_key(int code)
+{
+    if (code == KEY_F1) {
+        state = UI_MENU;
+        dirty = true;
+    } else if (code == KEY_F4 || code == KEY_TUNE_PUSH) {
+        if (sch_sel >= 0 && sch_sel < NUM_MEMORIES && MEM_VALID(memories[sch_sel])) {
+            scan_mask[sch_sel >> 3] ^= (uint8_t)(1u << (sch_sel & 7));
+            settings_save_own();
+            dirty = true;
+        }
+    }
+}
+
+static void draw_sch(void)
+{
+    char t[32];
+    lcd_clear();
+    draw_list_title(TR("SCAN CHANNELS", "КАНАЛЫ СКАНА"), sch_sel + 1, NUM_MEMORIES);
+    for (int r = 0; r < MENU_ROWS && sch_top + r < NUM_MEMORIES; r++) {
+        int ch = sch_top + r, y = 9 + 9 * r;
+        bool on = ch == sch_sel;
+        if (on)
+            lcd_fill(0, y, 127, y + 8, true);
+        if (MEM_VALID(memories[ch])) {
+            unsigned f = memories[ch].freq;
+            snprintf(t, sizeof t, "%02d %02u.%03u.%02u %s %s", ch + 1, f / 1000000, f / 1000 % 1000,
+                     f % 1000 / 10, mode_names[memories[ch].mode < MODE_COUNT ? memories[ch].mode : 0],
+                     scan_ch_allowed(ch) ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ"));
+        } else {
+            snprintf(t, sizeof t, "%02d ---", ch + 1);
+        }
+        lcd_text_f(&font8, 0, y, t, on);
+    }
+    draw_scrollbar_at(9, sch_top, NUM_MEMORIES, MENU_ROWS);
+    draw_menu_footer(TR("EXIT", "ВЫХОД"), NULL, NULL, TR("ON/OFF", "ВКЛ/ВЫКЛ"));
+}
+
+/* Scan screen (own): the channel being scanned, with the previous and next scan channels. */
+static void draw_scan_screen(void)
+{
+    char b[24], t[32];
+    lcd_clear();
+    snprintf(b, sizeof b, "%s %02d/%02d", TR("SCAN", "СКАН"), wp.mem_ch + 1, NUM_MEMORIES);
+    lcd_text_f(&font8, 3, 31, b, false);
+    int cur_ch = wp.mem_ch;
+    int rows[3] = {scan_neighbor(cur_ch, -1), cur_ch, scan_neighbor(cur_ch, 1)};
+    for (int i = 0; i < 3; i++) {
+        int ch = rows[i];
+        if (ch < 0 || ch >= NUM_MEMORIES || !MEM_VALID(memories[ch]))
+            continue;
+        bool on = i == 1;
+        int y = 40 + 8 * i;
+        if (on)
+            lcd_fill(0, 48, 127, 55, true);
+        unsigned f = memories[ch].freq;
+        snprintf(t, sizeof t, "%02d %02u.%03u.%02u %s", ch + 1, f / 1000000, f / 1000 % 1000,
+                 f % 1000 / 10, mode_names[memories[ch].mode < MODE_COUNT ? memories[ch].mode : 0]);
+        lcd_text_f(&font8, 2, y, t, on);
+    }
+}
+
 static void draw_adc(void)
 {
     char t[28];
@@ -3415,6 +3503,11 @@ static void draw(void)
     }
     if (state == UI_ADC) {
         draw_adc();
+        lcd_flush();
+        return;
+    }
+    if (state == UI_SCH) {
+        draw_sch();
         lcd_flush();
         return;
     }
@@ -3500,8 +3593,12 @@ static void draw(void)
             draw_smeter();              /* own: the squelch arrow moves while editing */
         break;
     default:
+        if (scan_on) {
+            draw_scan_screen();
+            break;
+        }
         if (memory_mode())
-            draw_channel_tag(scan_on ? "SCAN" : "MEMO", wp.mem_ch, true);
+            draw_channel_tag("MEMO", wp.mem_ch, true);
         if (panel_until && now < panel_until) {
             draw_panel();
         } else if (disp_mode == 2) {
@@ -3593,6 +3690,9 @@ static void handle_key(int ev)
     } else if (state == UI_ADC) {
         if (!lng)
             state = UI_MAIN;
+    } else if (state == UI_SCH) {
+        if (!lng)
+            sch_key(code);
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
             dialog_key(code);
@@ -3702,6 +3802,12 @@ static void tune(int d, uint32_t now)
         msg_sel = ((msg_sel + d) % MSG_COUNT + MSG_COUNT) % MSG_COUNT;
     } else if (state == UI_MW) {
         dlg_ch = wrap_ch(dlg_ch + d);
+    } else if (state == UI_SCH) {
+        sch_sel = wrap_ch(sch_sel + d);
+        if (sch_sel < sch_top)
+            sch_top = sch_sel;
+        if (sch_sel >= sch_top + MENU_ROWS)
+            sch_top = sch_sel - MENU_ROWS + 1;
     } else if (state == UI_MC) {
         int ch = memory_find(wrap_ch(dlg_ch + d), d);
         if (ch >= 0)
