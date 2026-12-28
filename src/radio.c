@@ -392,6 +392,19 @@ static uint32_t step_hz(void)
     return hz[step_pos()];
 }
 
+/* Own: the tuning step belongs to the operator, not to the mode class. Every change of the mode
+ * of cur() (mode key, CAT, AUTO MODE when entering a band plan segment, band / memory recall,
+ * scan, settings) carries wp.digit[] and the step_dot bit from the old class to the new one:
+ * SSB -> AM must not turn a 1 kHz step into a 10 MHz one. */
+static void step_carry(int old_mode, int new_mode)
+{
+    int a = mode_class(old_mode), b = mode_class(new_mode);
+    if (a == b)
+        return;
+    wp.digit[b] = wp.digit[a];
+    step_dot = (step_dot & ~(1u << b)) | ((step_dot >> a & 1) << b);
+}
+
 /* The digipot powers up at full volume. A boot-time write can get lost (stock retries 3 times
  * with 100 ms pauses, 0x08030890; we used to ignore the result): a failed write is retried from
  * radio_poll every 100 ms, and the volume is written once more 1 s after boot. */
@@ -707,6 +720,7 @@ int radio_mode(void)
 
 void radio_set_mode(int m)
 {
+    step_carry(cur()->mode, m);
     cur()->mode = m;
     apply_mode();
 }
@@ -726,6 +740,8 @@ static int auto_mode_for(uint32_t from, uint32_t to, int mode)
 /* Recall channel `ch` into the working copy (memory mode). */
 static void memory_recall(int ch)
 {
+    if (memory_mode())
+        step_carry(mem_work.mode, memories[ch].mode);
     wp.mem_ch = ch;
     mem_work = memories[ch];
     apply_all();
@@ -838,8 +854,11 @@ void radio_set_vfo(int v, uint32_t freq, int mode)
     vfo_t *p = &wp.vfo[v & 1];
     if (freq)
         p->freq = freq < F_MIN ? F_MIN : freq > F_MAX ? F_MAX : freq;
-    if (mode >= 0 && mode < MODE_COUNT)
+    if (mode >= 0 && mode < MODE_COUNT) {
+        if (!memory_mode() && p == cur())
+            step_carry(p->mode, mode);
         p->mode = mode;
+    }
     if (!memory_mode() && p == cur())
         apply_mode();
     dirty = true;
@@ -1085,6 +1104,7 @@ static void band_step(int dir)
         v.freq = band_slot_default(next);
     if (v.freq == band_slot_default(next))      /* never tuned: no mode of the user's to keep */
         v.mode = auto_mode_for(0, v.freq, v.mode);
+    step_carry(cur()->mode, v.mode);
     *cur() = v;
     apply_all();
 }
@@ -3442,8 +3462,8 @@ static void draw_scan_screen(void)
     }
     const char *h1 = scan_paused ? TR("F2 CONTINUE", "F2 ПРОДОЛЖИТЬ") : TR("F1 STOP  F3 SKIP", "F1 СТОП  F3 ПРОПУСК");
     const char *h2 = TR("F4 STORE", "F4 ЗАПОМНИТЬ");
-    lcd_text_f(&font6, (128 - lcd_text_width(&font6, h1)) / 2, 49, h1, false);
-    lcd_text_f(&font6, (128 - lcd_text_width(&font6, h2)) / 2, 57, h2, false);
+    lcd_text_f(&font8, (128 - lcd_text_width(&font8, h1)) / 2, 47, h1, false);
+    lcd_text_f(&font8, (128 - lcd_text_width(&font8, h2)) / 2, 55, h2, false);
 }
 
 static void draw_adc(void)
