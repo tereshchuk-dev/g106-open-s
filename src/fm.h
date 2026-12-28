@@ -1,5 +1,5 @@
-/* Broadcast FM receiver chip on I2C1: RDA5807M (0x10 sequential, 0x11 random access; it also
- * ACKs the legacy TEA5767 address 0x60 that stock drives it at). RDS PS is decoded on the fly.
+/* Broadcast FM receiver chip on I2C1 @0x60, driven in TEA5767 mode like stock
+ * (tea5767_* @0x080308dc..0x08030964; the chip also ACKs 0x10/0x11, probably an RDA5807M).
  * Its audio reaches the speaker amplifier directly (stock mutes the codec HP drivers in WFM);
  * the level is set by the digipot @0x2E. */
 #ifndef FM_H
@@ -12,15 +12,9 @@
 #define FM_MAX  108000000u
 #define FM_STEP 100000u
 
-int fm_init(void);                  /* register image 0x02..0x07, muted */
+int fm_init(void);                  /* stock boot: register image with mute on */
 int fm_mute(bool on);
 int fm_set_freq(uint32_t hz);
-int fm_level(void);                 /* RSSI 0..15 (seek threshold > 9), <0 on error */
-
-/* RDS program service name: pure parser (no I2C) + I2C poll. */
-int fm_rds_feed(uint16_t blockB, uint16_t blockD);   /* 1 = PS text changed */
-void fm_rds_reset(void);
-const char *fm_rds_ps(void);                          /* "" until a full name is received */
-int fm_rds_poll(uint32_t now);                        /* 1 = PS text changed, at most 20 Hz */
+int fm_level(void);                 /* ADC level 0..15 (stock: > 9 = station), <0 on error */
 
 #endif

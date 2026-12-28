@@ -24,7 +24,7 @@ LDFLAGS  := $(ARCH) -T ld/g106_app.ld -nostartfiles --specs=nano.specs --specs=n
             -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
 LDLIBS   := -lm
 
-.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb test-rds test-smeter FORCE
+.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb FORCE
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).xgf
 
@@ -115,11 +115,6 @@ test-cessb: | $(BUILD)
 test-cb: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cb_test.c src/bandplan.c -lm -o $(BUILD)/cb_test
 	$(BUILD)/cb_test
-
-# Host test of the RDS PS parser (src/fm.c): pure block parsing, no I2C.
-test-rds: | $(BUILD)
-	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/rds_test.c src/fm.c -lm -o $(BUILD)/rds_test
-	$(BUILD)/rds_test
 
 # Host test of the S-meter level (src/spectrum.c): carriers, noise, neighbours, calibration.
 test-smeter: | $(BUILD)
