@@ -9,6 +9,7 @@
 #include "codec.h"
 #include "audio.h"
 #include "radio.h"
+#include "adc.h"
 #include "cat.h"
 #include "keyer.h"
 #include "gfx_data.h"
@@ -99,6 +100,7 @@ int main(void)
     if (audio_bringup() < 0)
         audio_fail_screen();
     tick_hook = ticks_1ms;
+    adc_init();
     radio_init();
 
     /* Power key as stock (TIM2 tick 0x08030414 + 0x08029d6c): the key is usually still held from

@@ -52,6 +52,7 @@ typedef struct {
 #define RCC_AHB1ENR_GPIOD  (1u << 3)
 #define RCC_AHB1ENR_GPIOH  (1u << 7)
 #define RCC_APB1ENR_PWR    (1u << 28)
+#define RCC_APB2ENR_ADC1   (1u << 8)
 #define RCC_APB2ENR_USART1 (1u << 4)
 #define RCC_APB2ENR_SPI1   (1u << 12)
 

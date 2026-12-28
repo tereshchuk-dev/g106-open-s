@@ -53,6 +53,7 @@
 #include "versaclock.h"
 #include "bandplan.h"
 #include "waterfall.h"
+#include "adc.h"
 
 #define F_MIN 550000u
 #define F_MAX 30000000u
@@ -73,7 +74,7 @@ static void draw_caption(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, t)) / 2, 49 + (15 - font8.height) / 2, t, false);
 }
 
-typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG } ui_state_t;
+typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG, UI_ADC } ui_state_t;
 
 /* Bilingual string pair (EN / RU). */
 typedef struct { const char *s[LANG_COUNT]; } lstr_t;
@@ -431,6 +432,7 @@ static void apply_pb0(void)
  * NFM (own) +100 Hz too, so an unmodulated carrier is not taken out by the DC block. */
 static bool txing;
 static bool ext_ptt;            /* PC4 (rear connector PTT line, active low), debounced; see radio_poll */
+static uint16_t adc_raw3, adc_rawvref, adc_rawtemp, adc_rawvbat;
 
 /* Own RIT / XIT: one offset for the receiver (RIT), the transmitter (XIT) or both; the dial frequency
  * stays. While one of them is on the tune encoder turns the offset; switching both off zeroes it, and
@@ -2115,7 +2117,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_ADC } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -2219,6 +2221,7 @@ static const mitem_t mi_sys[] = {
     {L("TUNE PUSH", "НАЖАТИЕ TUNE"), MI_SET, &set_tune_push},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
+    {L("ADC", "АЦП"), MI_ADC, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
 };
 static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
@@ -2314,7 +2317,8 @@ static const mitem_t *menu_item(void)
 static bool menu_opens(const mitem_t *it)
 {
     return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
-           it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG || it->kind == MI_SCAN;
+           it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG || it->kind == MI_SCAN ||
+           it->kind == MI_ADC;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2885,6 +2889,10 @@ static void menu_activate(void)
         state = UI_MAIN;
         scan_toggle();
         break;
+    case MI_ADC:
+        state = UI_ADC;
+        dirty = true;
+        break;
     case MI_TXCAL:
         open_txcal();
         break;
@@ -3359,6 +3367,25 @@ static int draw_rit(bool cwd)
     return x + w + 3;
 }
 
+static void draw_adc(void)
+{
+    char t[28];
+    float vr = (float)adc_rawvref;
+    float v3 = vr > 0.0f ? 1.21f * (float)adc_raw3 / vr : 0.0f;
+
+    lcd_clear();
+    draw_list_title(TR("ADC", "АЦП"), 0, 0);
+    snprintf(t, sizeof t, "PA3  %u  %.2fV", (unsigned)adc_raw3, (double)v3);
+    lcd_text_f(&font8, 4, 12 + 9 * 0, t, false);
+    snprintf(t, sizeof t, "VREF %u", (unsigned)adc_rawvref);
+    lcd_text_f(&font8, 4, 12 + 9 * 1, t, false);
+    snprintf(t, sizeof t, "TEMP %u", (unsigned)adc_rawtemp);
+    lcd_text_f(&font8, 4, 12 + 9 * 2, t, false);
+    snprintf(t, sizeof t, "VBAT %u", (unsigned)adc_rawvbat);
+    lcd_text_f(&font8, 4, 12 + 9 * 3, t, false);
+    draw_menu_footer(TR("EXIT", "ВЫХОД"), NULL, NULL, NULL);
+}
+
 static void draw(void)
 {
     char s[12];
@@ -3383,6 +3410,11 @@ static void draw(void)
     }
     if (state == UI_DEBUG) {
         draw_debug();
+        lcd_flush();
+        return;
+    }
+    if (state == UI_ADC) {
+        draw_adc();
         lcd_flush();
         return;
     }
@@ -3558,6 +3590,9 @@ static void handle_key(int ev)
         keys_key(code, lng);
     } else if (state == UI_MSG) {
         msg_key(code, lng);
+    } else if (state == UI_ADC) {
+        if (!lng)
+            state = UI_MAIN;
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
             dialog_key(code);
@@ -3698,6 +3733,15 @@ void radio_poll(void)
     static uint32_t last_draw;
     uint32_t now = millis();
 
+    static uint32_t adc_last;
+    if (now - adc_last >= 250) {
+        adc_last = now;
+        adc_raw3 = adc_read(3);
+        adc_rawvref = adc_read(17);
+        adc_rawtemp = adc_read(16);
+        adc_rawvbat = adc_read(18);
+    }
+
     if (state == UI_MSGBOX && now >= msgbox_until)
         state = UI_MAIN;
 
@@ -3778,7 +3822,7 @@ void radio_poll(void)
             keyer_set_ready(false);
             radio_tx_stop();
         }
-    } else if (want_tx && !txing && (state == UI_MAIN || state == UI_MENU)) {
+    } else if (want_tx && !txing && (state == UI_MAIN || state == UI_MENU || state == UI_ADC)) {
         int sig = m == MODE_AM ? AUDIO_TX_AM : m == MODE_NFM ? AUDIO_TX_NFM
                 : (m == MODE_USB || m == MODE_UD) ? AUDIO_TX_SSB_U : AUDIO_TX_SSB_L;
         radio_tx_start(sig, -1);
