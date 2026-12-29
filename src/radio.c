@@ -1880,13 +1880,14 @@ static void open_version(void)
     panel_until = 0;
 }
 
-#define VER_ROWS 5                      /* rows after the title bar (version is in the title) */
+#define VER_ROWS 7                      /* rows after the title bar (version is in the title) */
 #define VER_VIS  5                      /* visible rows: no soft-key bar on this screen */
 static void ver_row(int i, char *v, size_t n, const char **label)
 {
     static const lstr_t labels[VER_ROWS] = {
         L("DATE", "ДАТА"), L("DSP LOAD", "НАГР. DSP"), L("DSP RESETS", "СБОИ DSP"),
-        L("EEPROM", "EEPROM"), L("I2C", "I2C")
+        L("EEPROM", "EEPROM"), L("I2C", "I2C"),
+        L("AUTO MODE", "AUTO MODE"), L("BAND PLAN", "BAND PLAN")
     };
     static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     static const char date[] = __DATE__, time[] = __TIME__;   /* "Nov 13 2026", "12:56:03" */
@@ -1916,7 +1917,13 @@ static void ver_row(int i, char *v, size_t n, const char **label)
         break;
     }
     case 3: snprintf(v, n, ee_ok ? "OK" : TR("DEFAULTS", "УМОЛЧ.")); break;
-    default: snprintf(v, n, "%s", ver_i2c[0] ? ver_i2c : "OK"); break;
+    case 4: snprintf(v, n, "%s", ver_i2c[0] ? ver_i2c : "OK"); break;
+    case 5: snprintf(v, n, "AM=%d RG=%d", auto_mode, band_region); break;
+    default: {
+        int seg = bandplan_find(cur()->freq);
+        snprintf(v, n, "SG=%d M=%d", seg, seg >= 0 ? bandplan_mode(seg) : -1);
+        break;
+    }
     }
 }
 
