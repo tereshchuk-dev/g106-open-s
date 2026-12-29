@@ -10,3 +10,12 @@ re/
 
 # graphify code graph (local analysis artifact)
 graphify-out/
+
+# secrets must never be committed
+.env
+.env.*
+*.pem
+id_rsa*
+id_ed25519*
+*.p12
+*.pfx
