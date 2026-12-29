@@ -735,7 +735,7 @@ static eq_t rx_eq[3], eq[3];
 static volatile bool rx_eq_flat = true, eq_flat = true;
 
 /* Own notch: RBJ band-stop biquad at FS2, one instance in every RX mode.
- * nt_bq = manual notch, hum_bq = automatic 50 Hz mains hum notch, auto_bq = auto notch (SSB). */
+ * nt_bq = manual notch, hum_bq = automatic 50/60 Hz mains hum notch, auto_bq = auto notch (SSB). */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } notch_t;
 static notch_t nt_bq, hum_bq, auto_bq;
 static volatile bool nt_on, hum_on;
@@ -794,15 +794,21 @@ void audio_set_notch(int on, int hz, int q)
     nt_on = on;
 }
 
-/* Automatic 50 Hz mains hum notch: 50 Hz, Q 20 = 2.5 Hz bandwidth at FS2. */
-void audio_set_hum(int on)
+/* Automatic mains hum notch: 50 or 60 Hz, Q 20 = 2.5/3 Hz bandwidth at FS2.
+ * mode 0 = off, 1 = 50 Hz, 2 = 60 Hz. */
+void audio_set_hum(int mode)
 {
-    static bool designed;
-    if (!designed) {
-        notch_design(&hum_bq, 50.0f, 20.0f);
-        designed = true;
+    static int designed_hz;
+    int hz = (mode == 2) ? 60 : 50;
+    if (mode == 0) {
+        hum_on = false;
+        return;
     }
-    hum_on = on;
+    if (designed_hz != hz) {
+        notch_design(&hum_bq, (float)hz, 20.0f);
+        designed_hz = hz;
+    }
+    hum_on = true;
 }
 
 /* Automatic notch (SSB only): Q 20 biquad, frequency from the spectrum detector. */

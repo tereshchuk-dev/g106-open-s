@@ -167,7 +167,9 @@ static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d"
 /* Own impulse noise blanker (noiseblank.c). */
 static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
 static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
-static const setting_t set_hum = {0, 1, "HUM 50 Hz:", NULL, onoff_names, onoff_names_ru, &hum_notch, 1, ST_OWN};
+static const char *const hum_names_en[] = {"OFF", "50 Hz", "60 Hz"};
+static const char *const hum_names_ru[] = {"ВЫКЛ", "50 Гц", "60 Гц"};
+static const setting_t set_hum = {0, 2, "MAINS HUM:", NULL, hum_names_en, hum_names_ru, &hum_mode, 1, ST_OWN};
 static const setting_t set_auto = {0, 1, "AUTO NOTCH:", NULL, onoff_names, onoff_names_ru, &auto_notch, 1, ST_OWN};
 static const setting_t set_scan_dwell = {SCAN_DWELL_MIN, SCAN_DWELL_MAX, "SCAN TIME:", "%M", NULL, NULL, &scan_dwell_ms, 2, ST_OWN};
 static const setting_t set_scan_level = {0, SCAN_LEVEL_MAX, "SCAN LEVEL:", "%a", NULL, NULL, &scan_level, 1, ST_OWN};
@@ -527,10 +529,10 @@ static void apply_nb(void)
     audio_set_nb(nb_on ? nb_level : 0);
 }
 
-/* Automatic 50 Hz mains hum notch: every RX mode, own block v28. */
+/* Automatic mains hum notch (50/60 Hz): every RX mode, own block v30. */
 static void apply_hum(void)
 {
-    audio_set_hum(hum_notch);
+    audio_set_hum(hum_mode);
 }
 
 /* Automatic notch: SSB modes only, own block v29. */
@@ -2226,7 +2228,7 @@ static const mitem_t mi_rx[] = {
     {L("NOTCH Q", "ДОБР. РЕЖ."), MI_SET, &set_notch_q},
     {L("NOISE BLANKER", "ШУМОПОД. ИМП."), MI_SET, &set_nb},
     {L("NB LEVEL", "УР. NB"), MI_SET, &set_nb_level},
-    {L("HUM 50 Hz", "СЕТЬ 50 Гц"), MI_SET, &set_hum},
+    {L("MAINS HUM", "СЕТЬ 50/60 Гц"), MI_SET, &set_hum},
     {L("AUTO NOTCH", "АВТО РЕЖЕКТОР"), MI_SET, &set_auto},
     {L("PREAMP", "УВЧ"), MI_PREAMP, NULL},
 };

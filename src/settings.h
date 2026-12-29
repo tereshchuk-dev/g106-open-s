@@ -160,8 +160,8 @@ extern uint8_t waterfall;
 #define NB_LEVEL_MAX 10
 extern uint8_t notch_on, notch_q, nb_on, nb_level;
 extern int16_t notch_hz;
-/* Own: automatic 50 Hz mains hum notch (own block v28, default on). */
-extern uint8_t hum_notch;
+/* Own: mains hum notch, 0 off / 1 = 50 Hz / 2 = 60 Hz (own block v30, default 50 Hz). */
+extern uint8_t hum_mode;
 /* Own: automatic notch (own block v29, default off). */
 extern uint8_t auto_notch;
 
