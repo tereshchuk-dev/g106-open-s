@@ -1,6 +1,6 @@
 # G106 OPEN S — fork of g106 open firmware
 
-[![Build firmware](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml/badge.svg)](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml)
+[![Build firmware](https://github.com/tereshchuk-dev/g106-open-s/actions/workflows/build.yml/badge.svg)](https://github.com/tereshchuk-dev/g106-open-s/actions/workflows/build.yml)
 
 **English** | [Русский](README.ru.md)
 
@@ -114,8 +114,8 @@ Not done yet (stock parity): power/SWR metering, factory reset.
 ## Download
 
 Ready-made images are built by GitHub Actions: tagged versions on the
-[Releases](https://github.com/He-no3opbc9l/g106-open/releases) page, every commit under
-[Actions](https://github.com/He-no3opbc9l/g106-open/actions) (artifacts). The release zip
+[Releases](https://github.com/tereshchuk-dev/g106-open-s/releases) page, every commit under
+[Actions](https://github.com/tereshchuk-dev/g106-open-s/actions) (artifacts). The release zip
 holds the images; flash
 `g106_open_s.xgf` like an official update (see [Flashing](#flashing)); the `.bin` is for SWD.
 The easiest way is the [web flasher](https://he-no3opbc9l.github.io/xg-flasher/): it lists the releases itself.

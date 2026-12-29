@@ -1,6 +1,6 @@
 # G106 OPEN S — форк прошивки g106 open
 
-[![Build firmware](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml/badge.svg)](https://github.com/He-no3opbc9l/g106-open/actions/workflows/build.yml)
+[![Build firmware](https://github.com/tereshchuk-dev/g106-open-s/actions/workflows/build.yml/badge.svg)](https://github.com/tereshchuk-dev/g106-open-s/actions/workflows/build.yml)
 
 [English](README.md) | **Русский**
 
@@ -121,8 +121,8 @@ XG**: шьётся так же, как официальное обновлени
 ## Скачать
 
 Готовые образы собирает GitHub Actions: версии с тегами — на странице
-[Releases](https://github.com/He-no3opbc9l/g106-open/releases), каждый коммит — в
-[Actions](https://github.com/He-no3opbc9l/g106-open/actions) (artifacts). В zip
+[Releases](https://github.com/tereshchuk-dev/g106-open-s/releases), каждый коммит — в
+[Actions](https://github.com/tereshchuk-dev/g106-open-s/actions) (artifacts). В zip
 релиза лежат образы; файл
 `g106_open_s.xgf` шьётся как официальное обновление (см. [Прошивка](#прошивка)), `.bin` —
 для SWD. Проще всего — [веб-прошивальщиком](https://he-no3opbc9l.github.io/xg-flasher/): он сам показывает список релизов.
