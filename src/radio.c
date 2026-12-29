@@ -1773,16 +1773,16 @@ static void scan_start(bool cont)
     uint32_t cf = cur()->freq;
     uint32_t f = lo;
     if (cont) {
-        f = cf >= lo && cf <= hi ? cf + SCAN_STEP : lo;
+        f = cf >= lo && cf < hi ? cf + SCAN_STEP : lo;
     }
-    if (f > hi) {
+    if (f >= hi) {
         popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
         dirty = true;
         return;
     }
     scan_on = true;
     scan_paused = false;
-    scan_skip = cont;
+    scan_skip = cont && cf >= lo && cf < hi;
     scan_set_freq(f, now);
 }
 
@@ -1797,7 +1797,7 @@ static void scan_toggle(void)
 static void scan_next(uint32_t now)
 {
     uint32_t f = cur()->freq + SCAN_STEP;
-    if (f > bandscan_hi(scan_band)) {
+    if (f >= bandscan_hi(scan_band)) {
         scan_stop();
         popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
         return;
@@ -1833,7 +1833,7 @@ static void scan_poll(bool fresh, uint32_t now)
 {
     if (!scan_on)
         return;
-    if (state != UI_MAIN || txing) {
+    if ((state != UI_MAIN && state != UI_MSGBOX) || txing) {
         scan_stop();
         return;
     }
