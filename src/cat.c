@@ -11,6 +11,7 @@
 #include "uart.h"
 #include "radio.h"
 #include "settings.h"
+#include "bandplan.h"
 #include "spectrum.h"
 #include "cat.h"
 
@@ -334,6 +335,26 @@ static int command(void)
         if (len == 1 && sub == 0x01)
             radio_cat_syscal();
         return R_OK;
+
+    case 0x1F:                                  /* diagnostic: 1F 00, read only */
+        if (len < 1 || data[0] != 0x00)
+            return R_NG;
+        {
+            int seg = bandplan_find(radio_freq());
+            uint32_t freq = radio_freq();
+            resp[0] = auto_mode;
+            resp[1] = band_region;
+            resp[2] = (uint8_t)(seg + 1);       /* 0 = outside plan segments */
+            resp[3] = seg >= 0 ? (uint8_t)bandplan_mode(seg) : 0xFF;
+            resp[4] = (uint8_t)radio_mode();
+            resp[5] = (uint8_t)freq;
+            resp[6] = (uint8_t)(freq >> 8);
+            resp[7] = (uint8_t)(freq >> 16);
+            resp[8] = (uint8_t)(freq >> 24);
+            resp[9] = 0;
+            rlen = 10;
+            return R_DATA;
+        }
 
     case 0x21:                                  /* RIT: stored only, as stock */
         if (len == 1 && sub == 0x00) {
