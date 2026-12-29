@@ -117,7 +117,7 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, fl
         spec[N / 2] = 0.5f * (spec[N / 2 - 1] + spec[N / 2 + 1]);
 
     bool ssb = (mode == MODE_USB || mode == MODE_UD || mode == MODE_LSB || mode == MODE_LD);
-    if (!tx && auto_notch && ssb) {
+    if (!tx && (notch_mode == NOTCH_AUTO) && ssb) {
         int sign = (mode == MODE_LSB || mode == MODE_LD) ? -1 : 1;
         float f = auto_notch_feed(&an, spec, N, sign);
         if (f > 0.0f)

@@ -131,9 +131,8 @@ static const setting_t set_comp = {0, 10, "COMP:", "%o", NULL, NULL, &comp_level
 static const char *const agc_names[] = {"OFF ", "SOFT", "MED ", "HARD"};
 static const char *const agc_names_ru[] = {"ВЫКЛ", "МЯГК", "СРЕД", "БЫСТ"};
 static const setting_t set_agc = {AGC_OFF, AGC_HARD, "AGC:", NULL, agc_names, agc_names_ru, &agc_mode, 1, ST_OWN};
-static const setting_t set_sql = {0, 30, "NFM SQL:", "%o", NULL, NULL, &nfm_sql, 1, ST_OWN};
-/* Own: SSB squelch, same S-meter scale. */
-static const setting_t set_ssb_sql = {0, 30, "SSB SQL:", "%o", NULL, NULL, &ssb_sql, 1, ST_OWN};
+/* Own: squelch threshold 0..30, 0 = off (own block v31). */
+static const setting_t set_sql = {0, 30, "SQUELCH:", "%o", NULL, NULL, &sql_thr, 1, ST_OWN};
 static const setting_t set_tx_power = {0, 2, "TX POWER:", NULL, txp_names, txp_names_ru,
                                        &wp.dsp_opt, 2, ST_WORKPARAMS};
 /* Own: LCD contrast, -10..+10 around the stock register value 0x38 (2 per step). */
@@ -147,8 +146,6 @@ static const setting_t set_smeter_cal = {-SMETER_CAL_MAX, SMETER_CAL_MAX, "S-MET
 static const char *const onoff_names[] = {"OFF", "ON"};
 static const char *const onoff_names_ru[] = {"ВЫКЛ", "ВКЛ"};
 static const setting_t set_cw_dec = {0, 1, "CW DECODER:", NULL, onoff_names, onoff_names_ru, &cw_dec, 1, ST_OWN};
-/* Own: squelch master switch (NFM and SSB levels are kept while it is off). */
-static const setting_t set_sql_on = {0, 1, "SQUELCH:", NULL, onoff_names, onoff_names_ru, &sql_on, 1, ST_OWN};
 static const setting_t set_cw_dec_lvl = {0, CW_DEC_LEVEL_MAX, "DEC LEVEL:", "%a", NULL, NULL,
                                          &cw_dec_level, 1, ST_OWN};
 /* Own: controlled envelope SSB (cessb.c), LSB / USB voice TX. */
@@ -160,17 +157,15 @@ static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL,
 static const setting_t set_band_label = {0, 1, "BAND LABEL:", NULL, onoff_names, onoff_names_ru, &band_label, 1, ST_OWN};
 /* Own: waterfall (2D spectrum history) in BIG SCOPE (waterfall.c). */
 static const setting_t set_waterfall = {0, 1, "WATERFALL:", NULL, onoff_names, onoff_names_ru, &waterfall, 1, ST_OWN};
-/* Own: manual notch filter and its settings (own block v25). */
-static const setting_t set_notch = {0, 1, "NOTCH:", NULL, onoff_names, onoff_names_ru, &notch_on, 1, ST_OWN};
+/* Own: notch filter mode (own block v31) and its settings (own block v25). */
+static const char *const notch_names[] = {"OFF", "MANUAL", "MAINS 50", "MAINS 60", "AUTO"};
+static const char *const notch_names_ru[] = {"ВЫКЛ", "РУЧНОЙ", "СЕТЬ 50", "СЕТЬ 60", "АВТО"};
+static const setting_t set_notch = {0, NOTCH_AUTO, "NOTCH:", NULL, notch_names, notch_names_ru, &notch_mode, 1, ST_OWN};
 static const setting_t set_notch_hz = {NOTCH_HZ_MIN, NOTCH_HZ_MAX, "NOTCH FREQ:", "%H", NULL, NULL, &notch_hz, 2, ST_OWN};
 static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d", NULL, NULL, &notch_q, 1, ST_OWN};
 /* Own impulse noise blanker (noiseblank.c). */
 static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
 static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
-static const char *const hum_names_en[] = {"OFF", "50 Hz", "60 Hz"};
-static const char *const hum_names_ru[] = {"ВЫКЛ", "50 Гц", "60 Гц"};
-static const setting_t set_hum = {0, 2, "MAINS HUM:", NULL, hum_names_en, hum_names_ru, &hum_mode, 1, ST_OWN};
-static const setting_t set_auto = {0, 1, "AUTO NOTCH:", NULL, onoff_names, onoff_names_ru, &auto_notch, 1, ST_OWN};
 static const setting_t set_scan_dwell = {SCAN_DWELL_MIN, SCAN_DWELL_MAX, "SCAN TIME:", "%M", NULL, NULL, &scan_dwell_ms, 2, ST_OWN};
 static const setting_t set_scan_level = {0, SCAN_LEVEL_MAX, "SCAN LEVEL:", "%a", NULL, NULL, &scan_level, 1, ST_OWN};
 /* Own: band scan range (bandplan.c bandscan_*, stored as index). */
@@ -518,29 +513,34 @@ static void apply_nr(void)
     audio_set_nr(nr_active(cur()->mode) ? nr_level : 0);
 }
 
-/* Own manual notch: every mode; TX-safe (only a request to the DSP interrupt). */
+/* Own notch: one mode (off / manual / mains hum 50 or 60 Hz / auto), every RX mode;
+ * TX-safe (only a request to the DSP interrupt). */
 static void apply_notch(void)
 {
-    audio_set_notch(notch_on, notch_hz, notch_q);
+    int m = cur()->mode;
+    bool ssb = m == MODE_LSB || m == MODE_LD || m == MODE_USB || m == MODE_UD;
+    switch (notch_mode) {
+    case NOTCH_MANUAL:
+        audio_set_notch(1, notch_hz, notch_q);
+        break;
+    case NOTCH_HUM50:
+        audio_set_notch(1, 50, NOTCH_AUTO_Q);
+        break;
+    case NOTCH_HUM60:
+        audio_set_notch(1, 60, NOTCH_AUTO_Q);
+        break;
+    case NOTCH_AUTO:
+        audio_set_auto(ssb);
+        break;
+    default:
+        audio_set_notch(0, notch_hz, notch_q);
+        break;
+    }
 }
 
 static void apply_nb(void)
 {
     audio_set_nb(nb_on ? nb_level : 0);
-}
-
-/* Automatic mains hum notch (50/60 Hz): every RX mode, own block v30. */
-static void apply_hum(void)
-{
-    audio_set_hum(hum_mode);
-}
-
-/* Automatic notch: SSB modes only, own block v29. */
-static void apply_auto(void)
-{
-    int m = cur()->mode;
-    bool ssb = m == MODE_LSB || m == MODE_LD || m == MODE_USB || m == MODE_UD;
-    audio_set_auto(auto_notch && ssb);
 }
 
 static void apply_mode(void)
@@ -554,8 +554,6 @@ static void apply_mode(void)
     apply_rx_eq();
     apply_nr();
     apply_notch();
-    apply_hum();
-    apply_auto();
     apply_nb();
     apply_freq();                       /* LO offset depends on the mode */
 }
@@ -1096,10 +1094,10 @@ static void draw_cwdec(int left)
 
 static int sql_level(void)
 {
-    if (!sql_on)
+    if (!sql_thr)
         return 0;
     int m = cur()->mode;
-    return m == MODE_NFM ? nfm_sql * 2 : m == MODE_LSB || m == MODE_USB ? ssb_sql * 2 : 0;
+    return m == MODE_NFM || m == MODE_LSB || m == MODE_USB ? sql_thr * 2 : 0;
 }
 
 static void squelch_poll(bool fresh, uint32_t now)
@@ -1568,10 +1566,6 @@ static void setting_set(const setting_t *s, int v)
         apply_notch();
     if (s == &set_nb || s == &set_nb_level)
         apply_nb();
-    if (s == &set_hum)
-        apply_hum();
-    if (s == &set_auto)
-        apply_auto();
     if ((s == &set_auto_mode || s == &set_region) && !memory_mode() && !txing)
         radio_set_mode(auto_mode_for(0, cur()->freq, cur()->mode));
     if (s == &set_cw_tone || s == &set_key_speed || s == &set_key_mode || s == &set_iambic ||
@@ -2228,16 +2222,12 @@ static const mitem_t mi_rx[] = {
     {L("AGC", "АРУ"), MI_SET, &set_agc},
     {L("NOISE REDUCER", "ШУМОПОД."), MI_SET, &set_nr},
     {L("NR LEVEL", "УРОВЕНЬ NR"), MI_SET, &set_nr_level},
-    {L("SQUELCH", "ШУМОДАВ"), MI_SET, &set_sql_on},
-    {L("NFM SQUELCH", "ПШ NFM"), MI_SET, &set_sql},
-    {L("SSB SQUELCH", "ПШ SSB"), MI_SET, &set_ssb_sql},
+    {L("SQUELCH", "ШУМОДАВ"), MI_SET, &set_sql},
     {L("NOTCH", "РЕЖЕКТОР"), MI_SET, &set_notch},
     {L("NOTCH FREQ", "ЧАСТ. РЕЖ."), MI_SET, &set_notch_hz},
     {L("NOTCH Q", "ДОБР. РЕЖ."), MI_SET, &set_notch_q},
     {L("NOISE BLANKER", "ШУМОПОД. ИМП."), MI_SET, &set_nb},
     {L("NB LEVEL", "УР. NB"), MI_SET, &set_nb_level},
-    {L("MAINS HUM", "СЕТЬ 50/60 Гц"), MI_SET, &set_hum},
-    {L("AUTO NOTCH", "АВТО РЕЖЕКТОР"), MI_SET, &set_auto},
     {L("PREAMP", "УВЧ"), MI_PREAMP, NULL},
 };
 static const mcat_t cat_rx = MCAT("RECEIVE", "ПРИЁМ", mi_rx);
@@ -3155,12 +3145,19 @@ static void softkey(int k, bool lng)
         case FN_QSK: open_edit(&set_qsk_time); break;
         case FN_FILT: toggle_nr(); break;
         case FN_NR: open_edit(&set_nr_level); break;
-        case FN_SQL:
-            sql_on ^= 1;
-            popup(sql_on ? TR("SQL ON", "ПШ ВКЛ") : TR("SQL OFF", "ПШ ВЫКЛ"));
+        case FN_SQL: {
+            static uint8_t sql_last;
+            if (sql_thr) {
+                sql_last = sql_thr;
+                sql_thr = 0;
+            } else {
+                sql_thr = sql_last ? sql_last : SQL_DEFAULT;
+            }
+            popup(sql_thr ? TR("SQL ON", "ПШ ВКЛ") : TR("SQL OFF", "ПШ ВЫКЛ"));
             if (settings_save_own() < 0)
                 msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
             break;
+        }
         default: break;
         }
         return;
@@ -3211,8 +3208,8 @@ static void softkey(int k, bool lng)
         break;
     }
     case FN_ZOOM: open_edit(&set_zoom); break;
-    case FN_SQL:                        /* level of the current mode */
-        open_edit(cur()->mode == MODE_LSB || cur()->mode == MODE_USB ? &set_ssb_sql : &set_sql);
+    case FN_SQL:                        /* squelch threshold */
+        open_edit(&set_sql);
         break;
     case FN_SETT: open_menu(); break;
     case FN_RIT:
@@ -3590,7 +3587,7 @@ static void draw(void)
         break;
     case UI_EDIT:
         draw_edit(blink);
-        if (edit == &set_sql || edit == &set_ssb_sql)
+        if (edit == &set_sql)
             draw_smeter();              /* own: the squelch arrow moves while editing */
         break;
     default:

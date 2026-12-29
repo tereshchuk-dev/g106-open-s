@@ -108,10 +108,10 @@ void audio_set_nr(int level);
 #define NOTCH_HZ_MAX 3000
 #define NOTCH_Q_MIN  10
 #define NOTCH_Q_MAX  50
+#define NOTCH_AUTO_Q 20       /* mains hum and automatic notch */
+/* One notch biquad: manual / mains hum 50 or 60 Hz. */
 void audio_set_notch(int on, int hz, int q);
-/* Own: automatic mains hum notch, 50 or 60 Hz (RBJ band-stop, Q 20). */
-void audio_set_hum(int mode);
-/* Own: automatic notch (SSB, Q 20): enable, tune to Hz, release. */
+/* Own: automatic notch (SSB, Q NOTCH_AUTO_Q): enable, tune to Hz, release. */
 void audio_set_auto(int on);
 void audio_auto_tune(float hz);
 void audio_auto_clear(void);

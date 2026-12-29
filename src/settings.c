@@ -20,13 +20,7 @@ vfo_t memories[NUM_MEMORIES];
 vfo_t band_slots[NUM_BAND_SLOTS];
 uint8_t fm_channels[NUM_FM_CHANNELS];
 
-/* Ham bands used for slot numbering (stock table 0x08038b3c). */
-static const uint32_t ham[10][2] = {
-    {1800000, 2000000}, {3500000, 4000000}, {5330500, 5405000}, {7000000, 7300000},
-    {10100000, 10150000}, {14000000, 14350000}, {18068000, 18168000}, {21000000, 21450000},
-    {24890000, 24990000}, {28000000, 29700000},
-};
-
+/* Band edges used for slot numbering (stock table 0x08038b3c) come from bandplan.c (bandscan_*). */
 /* Default slot contents (stock 0x08038a94): even = general coverage. */
 static const vfo_t slot_defaults[NUM_BAND_SLOTS] = {
     {0, 7, 1500000}, {1, 0, 1800000}, {0, 7, 3150000}, {1, 0, 3500000}, {0, 7, 4500000},
@@ -43,8 +37,8 @@ int band_slot_of(uint32_t f)
     if (f >= 30000000)
         return 20;
     for (int i = 0; i < 10; i++) {
-        if (f <= ham[i][1])
-            return f >= ham[i][0] ? 2 * i + 1 : 2 * i;
+        if (f <= bandscan_hi(i))
+            return f >= bandscan_lo(i) ? 2 * i + 1 : 2 * i;
     }
     return 20;
 }
@@ -166,6 +160,7 @@ int settings_save_param2(void)
 #define OWN_MAGICT  0x54504F47u     /* v28: + 50 Hz hum notch */
 #define OWN_MAGICU  0x55504F47u     /* v29: + auto notch */
 #define OWN_MAGICV  0x56504F47u     /* v30: + mains hum 50/60 */
+#define OWN_MAGICW  0x57504F47u     /* v31: one notch mode, one squelch threshold */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;
@@ -176,7 +171,7 @@ typedef struct {
     uint8_t comp;               /* v2: speech compressor 0..10 */
     uint8_t mic_gain;           /* v3: MICPGA 0..60 (0.5 dB); param2 holds min(this, 30) */
     uint8_t agc;                /* v3: AGC_OFF..AGC_HARD */
-    uint8_t nfm_sql;            /* v4: NFM squelch 0..30 (S-meter threshold, 2 dB steps) */
+    uint8_t sql_thr;            /* v31: squelch threshold 0..30; v4..v30: NFM squelch 0..30 */
     uint8_t contrast;           /* v6: LCD contrast 0..20, 10 = stock (v1..v5: pad, 0) */
     uint8_t filt[3];            /* v5: FILT DATA / AM / NFM */
     uint8_t am_drive;
@@ -184,8 +179,7 @@ typedef struct {
     uint16_t low_cut;
     uint8_t cw_dec;             /* v10: CW decoder 0 off / 1 on */
     uint8_t cw_dec_level;       /* v10: 0 = AUTO, 1..20 dB over the noise floor */
-    uint8_t ssb_sql;            /* v11: SSB squelch 0..30 (v1..v10: pad, 0) */
-    uint8_t sql_on;             /* v11: squelch master switch (v1..v10: pad; on) */
+    uint8_t pad_sql[2];         /* v11..v30: SSB squelch, master switch; v31: pad, 0 */
     uint32_t crc_v11;           /* v10/v11: CRC (v1..v9: in word 2..6, see load); v12: 0 */
     /* v12: second page */
     uint8_t nr_on;              /* v12: noise reduction 0 off / 1 on */
@@ -206,7 +200,7 @@ typedef struct {
     uint16_t beacon_pause;      /* v22: beacon pause, s */
     int16_t smeter_cal;         /* v23: S-meter correction, dB (v12..v22: 0) */
     uint8_t waterfall;
-    uint8_t notch;              /* v25: bit7 on, bits 0..6 Q */
+    uint8_t notch;              /* v25: bit7 on, bits 0..6 Q; v31: bit7 = NOTCH_MANUAL */
     uint8_t nb;                 /* v25: bit7 on, bits 0..6 level */
     uint8_t pad25;
     uint16_t notch_hz;          /* v25: notch frequency, Hz */
@@ -218,12 +212,12 @@ typedef struct {
     uint8_t pad27;
     uint32_t crc2;              /* v26: word 19, CRC over 19 words */
     uint8_t scan_band;          /* v27: band scan range, index into bandscan_* (bandplan.h) */
-    uint8_t hum_mode;           /* v28/v30: mains hum 0 off / 1 = 50 Hz / 2 = 60 Hz (v27: pad, 0) */
-    uint8_t auto_notch;         /* v29: auto notch on / off (v28: pad, 0) */
-    uint8_t pad28;
+    uint8_t n_mode;             /* v31: notch_mode; v28/v30: mains hum 0 / 50 / 60 Hz (v27: pad, 0) */
+    uint8_t pad_n;              /* v29: auto notch on / off, v31: pad, 0 (v28: pad, 0) */
+    uint8_t pad28;              /* v31: pad, 0 */
     uint32_t crc3;              /* v27: word 21, CRC over 21 words */
 } own_block_t;
-_Static_assert(sizeof(own_block_t) == 88, "own block = 88 bytes (v29)");
+_Static_assert(sizeof(own_block_t) == 88, "own block = 88 bytes (v31)");
 _Static_assert(__builtin_offsetof(own_block_t, crc_v11) == 28, "v1..v11 layout");
 _Static_assert(__builtin_offsetof(own_block_t, crc) == 60, "v12..v25 crc word 15");
 _Static_assert(__builtin_offsetof(own_block_t, crc2) == 76, "v26 crc2 word 19");
@@ -237,9 +231,7 @@ uint8_t rx_eq[3];    /* v13: RX EQ low / mid / high, dB + 12 (0..24) */
 uint8_t comp_level;
 uint8_t mic_gain;    /* v3: MICPGA 0..60 (0.5 dB); param2 holds min(this, 30) */
 uint8_t agc_mode;
-uint8_t nfm_sql;    /* v4: NFM squelch 0..30 (S-meter threshold, 2 dB steps) */
-uint8_t ssb_sql;    /* v11: SSB squelch 0..30 (v1..v10: pad, 0) */
-uint8_t sql_on;    /* v11: squelch master switch (v1..v10: pad; on) */
+uint8_t sql_thr;    /* v31: squelch threshold 0..30 (S-meter scale), 0 = off */
 uint8_t lcd_contrast_lvl;
 uint8_t am_drive;
 int16_t freq_cal;    /* v7: reference crystal error, 0.01 ppm */
@@ -262,14 +254,13 @@ uint8_t band_region;    /* v21: band plan region 0..2 = 1..3 (v12..v20: 0) */
 uint8_t beacon_msg;    /* v22: beacon message 0..5 */
 int16_t beacon_pause;
 uint8_t waterfall;
-uint8_t notch_on, notch_q, nb_on, nb_level;
+uint8_t notch_q, nb_on, nb_level;
 int16_t notch_hz;
 uint16_t scan_dwell_ms;    /* v26: 200..2000 ms */
 uint8_t scan_hold_s, scan_level;
 uint8_t scan_mask[7];    /* v26: 50 bits, 1 = channel in scan */
 uint8_t scan_band;    /* v27: band scan range, index into bandscan_* (bandplan.h) */
-uint8_t hum_mode;    /* v30: mains hum 0 off / 1 = 50 Hz / 2 = 60 Hz */
-uint8_t auto_notch;   /* v29: automatic notch 0 off / 1 on */
+uint8_t notch_mode;    /* v31: NOTCH_OFF / MANUAL / HUM50 / HUM60 / AUTO */
 
 /* Memory scan channel mask: 1 = the channel takes part in the scan. */
 bool scan_ch_allowed(int ch)
@@ -375,9 +366,7 @@ static void own_defaults(void)
     comp_level = 0;
     mic_gain = 20;
     agc_mode = AGC_HARD;
-    nfm_sql = NFM_SQL_DEFAULT;
-    ssb_sql = 0;
-    sql_on = 1;
+    sql_thr = SQL_DEFAULT;
     lcd_contrast_lvl = CONTRAST_STOCK;
     am_drive = AM_DRIVE_DEFAULT;
     freq_cal = 0;
@@ -400,7 +389,7 @@ static void own_defaults(void)
     beacon_msg = 0;
     beacon_pause = 30;
     waterfall = 0;
-    notch_on = 0;
+    notch_mode = NOTCH_HUM50;
     notch_q = 20;
     notch_hz = 1000;
     nb_on = 0;
@@ -412,8 +401,6 @@ static void own_defaults(void)
         scan_mask[k] = 0xFF;
     scan_mask[6] = 0x03;
     scan_band = 3;                              /* 40 m */
-    hum_mode = 1;
-    auto_notch = 0;
 }
 
 /* Stored code of each NFM_DEV_*. */
@@ -421,25 +408,26 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICV, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICW, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
-                       nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
-                       freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
+                       sql_thr, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
+                       freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, {0, 0}, 0,
                        nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev_code[nfm_dev],
                        band_label, auto_mode, step_dot, cessb_level, band_push, tune_push,
                        band_region, beacon_msg, (uint16_t)beacon_pause, smeter_cal, waterfall,
-                       (uint8_t)((notch_on ? 0x80 : 0) | (notch_q & 0x7F)),
+                       (uint8_t)(((notch_mode == NOTCH_MANUAL) ? 0x80 : 0) | (notch_q & 0x7F)),
                        (uint8_t)((nb_on ? 0x80 : 0) | (nb_level & 0x7F)), 0, (uint16_t)notch_hz, 0,
-                       0, 0, 0, {0}, 0, 0, 0, 0, 0, 0, 0};     /* crc, v26 fields, v27: scan_band, v28: hum on/off, v29: auto_notch, v30: hum_mode 50/60, pad28, crc3 */
+                       0, 0, 0, {0}, 0, 0, 0, 0, 0, 0, 0};     /* crc, v26 fields, v27: scan_band, v28/v30: n_mode, v29: pad_n, v31: notch_mode, pads, crc3 */
     own.scan_dwell_ms = scan_dwell_ms;
     own.scan_hold_s = scan_hold_s;
     own.scan_level = scan_level;
     memcpy(own.scan_mask, scan_mask, 7);
     own.pad27 = 0;
     own.scan_band = scan_band;
-    own.hum_mode = hum_mode;
-    own.auto_notch = auto_notch;
+    own.n_mode = notch_mode;
+    own.pad_n = 0;
     own.pad28 = 0;
+    own.magic = OWN_MAGICW;
     own.crc = crc_words(&own, 15);
     own.crc2 = crc_words(&own, 19);                  /* after crc: covers word 19 too */
     own.crc3 = crc_words(&own, 21);                  /* after crc2: covers word 21 too */
@@ -598,7 +586,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v30 = own.magic == OWN_MAGICV && crc_words(&own, 21) == ow[21];
+        bool v31 = own.magic == OWN_MAGICW && crc_words(&own, 21) == ow[21];
+        bool v30 = v31 || (own.magic == OWN_MAGICV && crc_words(&own, 21) == ow[21]);
         bool v29 = v30 || (own.magic == OWN_MAGICU && crc_words(&own, 21) == ow[21]);
         bool v28 = v29 || (own.magic == OWN_MAGICT && crc_words(&own, 21) == ow[21]);
         bool v27 = v28 || (own.magic == OWN_MAGICS && crc_words(&own, 21) == ow[21]);
@@ -640,8 +629,18 @@ int settings_load(void)
                 mic_gain = own.mic_gain;
             agc_mode = own.agc <= AGC_HARD ? own.agc : AGC_HARD;
         }
-        if (v4)
-            nfm_sql = own.nfm_sql <= 30 ? own.nfm_sql : NFM_SQL_DEFAULT;
+        if (v31)
+            sql_thr = own.sql_thr <= 30 ? own.sql_thr : 0;
+        else if (v4 || v11) {
+            uint8_t nfm = v4 ? (own.sql_thr <= 30 ? own.sql_thr : 0) : 0;
+            uint8_t ssb = v11 ? (own.pad_sql[0] <= 30 ? own.pad_sql[0] : 0) : 0;
+            uint8_t on = v11 ? (own.pad_sql[1] & 1) : 1;
+            if (nfm && !v23)
+                nfm = nfm + 7 > 30 ? 30 : nfm + 7;
+            if (ssb && !v23)
+                ssb = ssb + 5 > 30 ? 30 : ssb + 5;
+            sql_thr = on ? (ssb ? ssb : nfm) : 0;
+        }
         if (v5) {
             static const uint8_t max[3] = {60, 60, 30};
             for (int k = 0; k < 3; k++)
@@ -659,10 +658,6 @@ int settings_load(void)
         if (v10) {
             cw_dec = own.cw_dec & 1;
             cw_dec_level = own.cw_dec_level <= CW_DEC_LEVEL_MAX ? own.cw_dec_level : 0;
-        }
-        if (v11) {
-            ssb_sql = own.ssb_sql <= 30 ? own.ssb_sql : 0;
-            sql_on = own.sql_on & 1;
         }
         if (v12) {
             nr_on = own.nr_on & 1;
@@ -700,16 +695,11 @@ int settings_load(void)
             beacon_msg = own.beacon_msg < MSG_COUNT ? own.beacon_msg : 0;
             beacon_pause = own.beacon_pause >= BEACON_PAUSE_MIN && own.beacon_pause <= BEACON_PAUSE_MAX ? own.beacon_pause : 30;
         }
-        if (v4 && !v23 && nfm_sql)
-            nfm_sql = nfm_sql + 7 > 30 ? 30 : nfm_sql + 7;
-        if (v11 && !v23 && ssb_sql)
-            ssb_sql = ssb_sql + 5 > 30 ? 30 : ssb_sql + 5;
         if (v23)
             smeter_cal = own.smeter_cal >= -SMETER_CAL_MAX && own.smeter_cal <= SMETER_CAL_MAX ? own.smeter_cal : 0;
         if (v24)
             waterfall = own.waterfall & 1;
         if (v25) {
-            notch_on = (own.notch >> 7) & 1;
             notch_q = own.notch & 0x7F;
             if (notch_q < NOTCH_Q_MIN || notch_q > NOTCH_Q_MAX)
                 notch_q = 20;
@@ -731,12 +721,16 @@ int settings_load(void)
         }
         if (v27)
             scan_band = own.scan_band < bandscan_count() ? own.scan_band : 3;
-        if (v30)
-            hum_mode = own.hum_mode <= 2 ? own.hum_mode : 1;
-        else if (v28)
-            hum_mode = own.hum_mode & 1;
-        if (v29)
-            auto_notch = own.auto_notch & 1;
+        if (v31) {
+            uint8_t nm = own.n_mode;
+            notch_mode = nm < NOTCH_AUTO ? nm : NOTCH_OFF;
+        } else {
+            bool n_man = v25 && ((own.notch >> 7) & 1);
+            bool n_auto = v29 && (own.pad_n & 1);
+            uint8_t hum = v30 ? (own.n_mode <= 2 ? own.n_mode : 1) : (v28 ? (own.n_mode & 1) : 0);
+            notch_mode = n_auto ? NOTCH_AUTO : hum == 2 ? NOTCH_HUM60 : hum == 1 ? NOTCH_HUM50
+                                : n_man ? NOTCH_MANUAL : NOTCH_OFF;
+        }
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;

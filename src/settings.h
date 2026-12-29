@@ -100,10 +100,9 @@ extern uint8_t rx_eq[3];
 extern uint8_t comp_level;
 extern uint8_t mic_gain;
 extern uint8_t agc_mode;
-#define NFM_SQL_DEFAULT 16
-extern uint8_t nfm_sql;
-extern uint8_t ssb_sql;
-extern uint8_t sql_on;
+/* Own: squelch threshold, S-meter scale 0..30, 0 = off (own block v31, default SQL_DEFAULT). */
+#define SQL_DEFAULT 16
+extern uint8_t sql_thr;
 /* Own setting: LCD contrast level 0..CONTRAST_MAX. */
 #define CONTRAST_MAX   20
 #define CONTRAST_STOCK 10       /* stock register value 0x38 */
@@ -158,12 +157,11 @@ extern int16_t beacon_pause;
 extern uint8_t waterfall;
 
 #define NB_LEVEL_MAX 10
-extern uint8_t notch_on, notch_q, nb_on, nb_level;
+extern uint8_t notch_q, nb_on, nb_level;
 extern int16_t notch_hz;
-/* Own: mains hum notch, 0 off / 1 = 50 Hz / 2 = 60 Hz (own block v30, default 50 Hz). */
-extern uint8_t hum_mode;
-/* Own: automatic notch (own block v29, default off). */
-extern uint8_t auto_notch;
+/* Own: notch mode (own block v31, default mains 50 Hz). */
+enum { NOTCH_OFF = 0, NOTCH_MANUAL, NOTCH_HUM50, NOTCH_HUM60, NOTCH_AUTO };
+extern uint8_t notch_mode;
 
 #define SCAN_DWELL_MIN 200
 #define SCAN_DWELL_MAX 2000

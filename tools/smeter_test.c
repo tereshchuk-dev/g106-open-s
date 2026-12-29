@@ -12,7 +12,7 @@
 #define FS 48000.0
 
 int16_t smeter_cal;
-uint8_t auto_notch;
+uint8_t notch_mode;
 void audio_auto_tune(float hz) { (void)hz; }
 void audio_auto_clear(void) {}
 static float *cap;
