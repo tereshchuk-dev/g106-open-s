@@ -1728,7 +1728,7 @@ static char popup_buf[28];
 static void edit_hint(const setting_t *s)
 {
     if (s == &set_zoom) {
-        int khz = (int)(480.0f / (scope_zoom / 10.0f) + 0.5f);
+        int khz = (int)(480.0f / (float)scope_zoom + 0.5f);     /* 48 / 24 / 16 кГц при scope_zoom 10/20/30 */
         snprintf(popup_buf, sizeof popup_buf, TR("ZOOM %d kHz", "МАСШТАБ %d кГц"), khz);
     } else if (s == &set_cw_tone) {
         snprintf(popup_buf, sizeof popup_buf, TR("CW TONE %d Hz", "ТОН CW %d Гц"), (int)stock_settings.cw_tone);
