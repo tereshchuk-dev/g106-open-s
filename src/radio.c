@@ -1,32 +1,4 @@
-/* Main receiver screen and controls, following stock behaviour (docs/stock_spec.md):
- *   screen: stock layout (0x08034374): top bar icons + mode, VFO label + big frequency with the
- *           tuning-step digit inverted, other VFO below, S-meter at y 42
- *   tune encoder: frequency += 10^digit, or 500 Hz with the cursor on the kHz / Hz dot (own)
- *                 (550 kHz .. 30 MHz), ignored when locked;
- *                 memory mode: next/previous stored channel;
- *                 while the soft-key panel is open it selects the page (1..5)
- *   tune push: step digit cursor right over Hz / kHz (own; stock: open/close the soft-key panel), long 0.5 s: RIT
- *              on / off (own); SETTINGS > SYSTEM > TUNE PUSH swaps the two. With RIT on the dial turns the
- *              receive offset (10 Hz steps, +-9.99 kHz) and the other press zeroes it
- *   aux encoder: volume 0..46 (stock curve)
- *   MODE short: next enabled mode (LSB L-D USB U-D CW NFM AM)   MODE long: preamp on/off
- *   BAND-/BAND+ short: band slot (memory mode: channel) down/up   long: step digit left/right
- *              (own: SETTINGS > SYSTEM > BAND PUSH swaps short and long)
- *   BAND- + BAND+: lock      volume push: PB0 toggle (stock), long 1 s: SETTINGS menu (own)
- *   F1..F4: soft keys of the current page; the first press only opens the panel (stock). Own: a set
- *           of up to 6 pages per mode group (phone / CW / data), assigned in SETTINGS > SYSTEM >
- *           SOFT KEYS; empty pages are skipped. Special ones:
- *                         FILT = RX/TX audio filter of the current mode (SSB, DATA, AM 2.0..6.0 kHz,
- *                         NFM 2.0..3.0 kHz; CW opens CWF),
- *                         ZOOM = scope zoom 1.0x..3.0x (AGC speed: SETTINGS > RX),
- *                         SQL = squelch level of the current mode (NFM, else SSB) OFF / 1..30
- *                               (S-meter threshold, arrow on the meter); long = squelch on / off,
- *                         SETT = SETTINGS menu (categories RX / TX / CW / DISPLAY / SYSTEM: all
- *                         own and advanced settings, see the SETTINGS menu section below)
- *   WFM (page 5 F1, stock 0x08033990): broadcast FM 87..108 MHz on the FM chip, see fm_key()
- *   dialogs: MW / MC (QUIT = F1, SAVE / CLR = F4, tune encoder = channel), VER, message box,
- *            setting editor (stock 0x080313a0: QUIT = F1, SAVE = F4 or tune push)
- * Deviations from stock: NFM (RX + TX) is enabled; see README for own settings and UI changes. */
+/* Main receiver screen and controls (see docs/stock_spec.md). */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,8 +37,6 @@
 #define BLINK_MS 500
 #define BRAND "G106 OPEN S"              /* caption when no call sign is set */
 
-/* Boot / power-off caption (stock boot 0x0803458c): the call sign, else the brand line, centred
- * in (0,49)-(127,63). */
 static void draw_caption(void)
 {
     char cs[16];
@@ -83,26 +53,12 @@ typedef struct { const char *s[LANG_COUNT]; } lstr_t;
 static inline const char *tr(lstr_t l) { return l.s[ui_lang < LANG_COUNT ? ui_lang : 0]; }
 #define TR(en, ru) (ui_lang == LANG_RU ? (ru) : (en))
 
-/* Stock setting editor descriptor (0x080313a0): range, label, value text, storage. */
+/* Stock setting editor descriptor (0x080313a0): range, label, value text. */
 typedef enum { ST_SETTINGS, ST_PARAM2, ST_WORKPARAMS, ST_OWN } store_t;
 typedef struct {
     int min, max;
     const char *label;
-    const char *fmt;                /* printf format, or NULL if names are used;
-                                       "%k" = value in 100 Hz shown as kHz with one decimal,
-                                       "%z" = value x10 shown as a zoom factor "2.5x",
-                                       "%e" = EQ value 0..24 shown as -12..+12 dB,
-                                       "%h" = value in 0.5 dB shown as "12.5dB",
-                                       "%o" = number, 0 shown as "OFF"/"ВЫКЛ",
-                                       "%r" = signed offset from the middle of the range,
-                                       "%p" = 0.01 ppm shown as "+1.23ppm",
-                                       "%D" = signed dB / дБ,
-                                       "%a" = dB, 0 shown as "AUTO"/"АВТО",
-                                       "%c" = 0 shown as "OFF"/"ВЫКЛ", else value - 1 in dB,
-                                       "%H" = integer Hz / Гц,
-                                       "%M" = integer ms / мс,
-                                       "%S" = integer s / с,
-                                       "%W" = integer WPM / зн/м */
+    const char *fmt;
     const char *const *names;       /* EN value names indexed by value */
     const char *const *names_ru;    /* RU value names (NULL = use names) */
     void *var;
@@ -138,7 +94,7 @@ static const setting_t set_iambic = {0, 1, "IAMBIC:", NULL, iambic_names, iambic
                                      &stock_settings.iambic, 1, ST_SETTINGS};
 static const setting_t set_disp = {0, 2, "DISP:", NULL, disp_names, disp_names_ru,
                                    &stock_settings.disp, 1, ST_SETTINGS};
-/* MG: stock 0..30 (MICPGA 0..15 dB), ours up to 60 = +30 dB; param2 keeps min(v, 30). */
+/* MG: stock 0..30 (MICPGA 0..15 dB), ours up to 60 = +30 dB. */
 static const setting_t set_mic_gain = {0, 60, "MIC GAIN:", "%h", NULL, NULL, &mic_gain, 1, ST_OWN};
 /* Own (not in stock): SSB/AM receive high cut, 1.8..6.0 kHz in 0.1 kHz steps. */
 static const setting_t set_filt[FILT_COUNT] = {
@@ -149,26 +105,22 @@ static const setting_t set_filt[FILT_COUNT] = {
 };
 /* Own: common low cut (high-pass) for all modes, RX and TX. */
 static const setting_t set_low_cut = {LOW_CUT_MIN, LOW_CUT_MAX, "LOW CUT:", "%H", NULL, NULL, &low_cut_hz, 2, ST_OWN};
-/* Own: scope zoom around the centre, 1.0x..3.0x in 0.1x steps. */
+/* Own: scope zoom 1.0x..3.0x. */
 static const setting_t set_zoom = {10, 30, "SCOPE ZOOM:", "%z", NULL, NULL, &scope_zoom, 1, ST_OWN};
 /* Own: mic equaliser bands, -12..+12 dB (stored +12). */
 static const setting_t set_eq_low = {0, 24, "MIC LOW:", "%e", NULL, NULL, &mic_eq[0], 1, ST_OWN};
 static const setting_t set_eq_mid = {0, 24, "MIC MID:", "%e", NULL, NULL, &mic_eq[1], 1, ST_OWN};
 static const setting_t set_eq_high = {0, 24, "MIC HIGH:", "%e", NULL, NULL, &mic_eq[2], 1, ST_OWN};
-/* Own: RX equaliser bands, -12..+12 dB (stored +12); bypassed in data modes L-D / U-D. */
+/* Own: RX equaliser bands, -12..+12 dB (stored +12). */
 static const setting_t set_rx_eq_low = {0, 24, "RX LOW:", "%e", NULL, NULL, &rx_eq[0], 1, ST_OWN};
 static const setting_t set_rx_eq_mid = {0, 24, "RX MID:", "%e", NULL, NULL, &rx_eq[1], 1, ST_OWN};
 static const setting_t set_rx_eq_high = {0, 24, "RX HIGH:", "%e", NULL, NULL, &rx_eq[2], 1, ST_OWN};
-/* Own: AM TX carrier level (HIGH power). The PA saturates quickly: the stock level (= 50 on this
- * scale) flattens the modulation and the sound is hoarse. */
 static const setting_t set_am_drive = {1, AM_DRIVE_MAX, "AM DRIVE:", "%d", NULL, NULL, &am_drive, 1, ST_OWN};
-/* Own: AM TX chain: own / stock G90 / stock G106 (audio.c am_stock). */
+/* Own: AM TX chain: own / stock G90 / stock G106. */
 static const char *const am_tx_names[] = {"OWN ", "G90 ", "G106"};
 static const char *const am_tx_names_ru[] = {"СВОЙ", "G90 ", "G106"};
 static const setting_t set_am_tx = {AM_TX_OWN, AM_TX_G106, "AM TX:", NULL, am_tx_names, am_tx_names_ru,
                                     &am_tx_type, 1, ST_OWN};
-/* Own: NFM deviation (TX at 1 kHz and RX full scale): 2.5 kHz narrow .. 5 kHz (29.6 MHz FM).
- * The highs exceed it by up to ~70 % (pre-emphasis), narrow receivers close on 5 kHz. */
 static const char *const nfm_dev_names[] = {"2.5kHz", "3.5kHz", "4.0kHz", "5.0kHz"};
 static const char *const nfm_dev_names_ru[] = {"2.5кГц", "3.5кГц", "4.0кГц", "5.0кГц"};
 static const setting_t set_nfm_dev = {NFM_DEV_2K5, NFM_DEV_5K, "NFM DEV:", NULL, nfm_dev_names, nfm_dev_names_ru,
@@ -179,25 +131,19 @@ static const setting_t set_comp = {0, 10, "COMP:", "%o", NULL, NULL, &comp_level
 static const char *const agc_names[] = {"OFF ", "SOFT", "MED ", "HARD"};
 static const char *const agc_names_ru[] = {"ВЫКЛ", "МЯГК", "СРЕД", "БЫСТ"};
 static const setting_t set_agc = {AGC_OFF, AGC_HARD, "AGC:", NULL, agc_names, agc_names_ru, &agc_mode, 1, ST_OWN};
-/* Own: NFM squelch (stock has no NFM): opens when the S-meter level reaches nfm_sql x 2 dB
- * (3 steps per S unit: 24 = S9, 30 = S9+12); shown as an arrow over the S-meter. */
 static const setting_t set_sql = {0, 30, "NFM SQL:", "%o", NULL, NULL, &nfm_sql, 1, ST_OWN};
-/* Own: SSB squelch (LSB / USB, not the data modes), same S-meter scale, longer hang (speech pauses). */
+/* Own: SSB squelch, same S-meter scale. */
 static const setting_t set_ssb_sql = {0, 30, "SSB SQL:", "%o", NULL, NULL, &ssb_sql, 1, ST_OWN};
 static const setting_t set_tx_power = {0, 2, "TX POWER:", NULL, txp_names, txp_names_ru,
                                        &wp.dsp_opt, 2, ST_WORKPARAMS};
 /* Own: LCD contrast, -10..+10 around the stock register value 0x38 (2 per step). */
 static const setting_t set_contrast = {0, CONTRAST_MAX, "CONTRAST:", "%r", NULL, NULL,
                                        &lcd_contrast_lvl, 1, ST_OWN};
-/* Own: FREQ CAL, VersaClock reference crystal error (+ = the crystal runs fast, the radio
- * would be tuned too high). */
 static const setting_t set_freq_cal = {-FREQ_CAL_MAX, FREQ_CAL_MAX, "FREQ CAL:", "%p", NULL, NULL,
                                        &freq_cal, 2, ST_OWN};
-/* Own: S-METER CAL, dB added to the received level (S-meter, squelch, CAT); applied in spectrum.c. */
+/* Own: S-METER CAL, dB added to the received level. */
 static const setting_t set_smeter_cal = {-SMETER_CAL_MAX, SMETER_CAL_MAX, "S-METER:", "%D", NULL, NULL,
                                          &smeter_cal, 2, ST_OWN};
-/* Own: CW decoder (cwdec.c), text in place of the VFO B line in CW / CWR; threshold AUTO or
- * 1..20 dB over the noise floor. */
 static const char *const onoff_names[] = {"OFF", "ON"};
 static const char *const onoff_names_ru[] = {"ВЫКЛ", "ВКЛ"};
 static const setting_t set_cw_dec = {0, 1, "CW DECODER:", NULL, onoff_names, onoff_names_ru, &cw_dec, 1, ST_OWN};
@@ -205,20 +151,20 @@ static const setting_t set_cw_dec = {0, 1, "CW DECODER:", NULL, onoff_names, ono
 static const setting_t set_sql_on = {0, 1, "SQUELCH:", NULL, onoff_names, onoff_names_ru, &sql_on, 1, ST_OWN};
 static const setting_t set_cw_dec_lvl = {0, CW_DEC_LEVEL_MAX, "DEC LEVEL:", "%a", NULL, NULL,
                                          &cw_dec_level, 1, ST_OWN};
-/* Own: controlled envelope SSB (cessb.c), LSB / USB voice TX: OFF or 0..12 dB of drive. */
+/* Own: controlled envelope SSB (cessb.c), LSB / USB voice TX. */
 static const setting_t set_cessb = {0, CESSB_LEVEL_MAX, "CESSB:", "%c", NULL, NULL, &cessb_level, 1, ST_OWN};
-/* Own: receive noise reduction (nr.c) on / off and strength (gain floor -6 .. -24 dB). */
+/* Own: receive noise reduction on / off. */
 static const setting_t set_nr = {0, 1, "NR:", NULL, onoff_names, onoff_names_ru, &nr_on, 1, ST_OWN};
 static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL, NULL, &nr_level, 1, ST_OWN};
-/* Own: band label on the main screen; AUTO MODE = mode by band plan segment (bandplan.c). */
+/* Own: band label on the main screen. */
 static const setting_t set_band_label = {0, 1, "BAND LABEL:", NULL, onoff_names, onoff_names_ru, &band_label, 1, ST_OWN};
 /* Own: waterfall (2D spectrum history) in BIG SCOPE (waterfall.c). */
 static const setting_t set_waterfall = {0, 1, "WATERFALL:", NULL, onoff_names, onoff_names_ru, &waterfall, 1, ST_OWN};
-/* Own: manual notch filter and its settings (own block v25); NB is handled separately. */
+/* Own: manual notch filter and its settings (own block v25). */
 static const setting_t set_notch = {0, 1, "NOTCH:", NULL, onoff_names, onoff_names_ru, &notch_on, 1, ST_OWN};
 static const setting_t set_notch_hz = {NOTCH_HZ_MIN, NOTCH_HZ_MAX, "NOTCH FREQ:", "%H", NULL, NULL, &notch_hz, 2, ST_OWN};
 static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d", NULL, NULL, &notch_q, 1, ST_OWN};
-/* Own impulse noise blanker (noiseblank.c): on / off and threshold level (k = 1.5 + 0.5 * level). */
+/* Own impulse noise blanker (noiseblank.c). */
 static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
 static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
 static const setting_t set_scan_dwell = {SCAN_DWELL_MIN, SCAN_DWELL_MAX, "SCAN TIME:", "%M", NULL, NULL, &scan_dwell_ms, 2, ST_OWN};
@@ -230,7 +176,7 @@ static const setting_t set_scan_band = {0, (int)(sizeof bandscan_names_en / size
                                         "SCAN BAND:", NULL, bandscan_names_en, bandscan_names_ru,
                                         &scan_band, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
-/* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
+/* Own: what a short press of BAND-/BAND+ and of the tuning encoder does. */
 static const char *const band_push_names[] = {"BAND", "CURSOR"};
 static const char *const band_push_names_ru[] = {"ДИАП.", "КУРСОР"};
 static const setting_t set_band_push = {0, 1, "BAND PUSH:", NULL, band_push_names, band_push_names_ru, &band_push, 1, ST_OWN};
@@ -258,10 +204,10 @@ static void apply_contrast(void)
 
 static const char *const mode_names[MODE_COUNT] = {"LSB", "L-D", "USB", "U-D", "CW", "CWR",
                                                    "NFM", "AM"};
-/* Stock mode table 0x08038a54 disables CWR and NFM for the MODE key; NFM is ours. */
+/* Stock mode table 0x08038a54 disables CWR and NFM for the MODE key. */
 static const bool mode_enabled[MODE_COUNT] = {1, 1, 1, 1, 1, 0, 1, 1};
 
-/* Soft-key functions (FN_* in settings.h): label (stock table 0x08038c44 and own) and full name. */
+/* Soft-key functions (FN_* in settings.h). */
 #define NUM_PAGES KEY_PAGES             /* stock has 5 */
 static const struct { const char *label; lstr_t name; } key_fns[FN_COUNT] = {
     [FN_NONE] = {"----", L("EMPTY", "ПУСТО")},
@@ -313,7 +259,7 @@ static float smeter_lvl;                    /* stock 0x200006b8 smoothing state 
 #define SCAN_SETTLE_MS 120
 #define SCAN_THR_DEF   24
 static bool scan_on, scan_paused;            /* paused = stopped on a station, waiting for F2/F4 */
-static bool scan_skip;                       /* F2 continue / F3 skip: ignore the station until the signal drops */
+static bool scan_skip;
 static uint32_t scan_at, scan_mute_until;
 static int smeter_peak, smeter_hold;
 static uint16_t scope_state[SCOPE_COLS];     /* smoothed column heights (stock 0x20002408) */
@@ -350,7 +296,7 @@ static bool page_used(int page)
     return false;
 }
 
-/* The soft-key page in direction d from wp.page that has keys (d = 0: wp.page itself if it has). */
+/* The soft-key page in direction d from wp.page that has keys. */
 static int key_page(int d)
 {
     int p = wp.page;
@@ -367,9 +313,6 @@ static int mode_class(int mode)
     return mode <= MODE_UD ? 0 : mode <= MODE_CWR ? 1 : 2;
 }
 
-/* Tuning step cursor of the current mode class, right to left: 1 Hz, 10 Hz, 100 Hz, STEP_DOT = the
- * dot between kHz and Hz = 500 Hz (own), 1 kHz .. 10 MHz. Stock's digit field only knows 0..7: on
- * the dot it holds STEP_DOT_DIGIT (100 Hz) and the own block has the rest. */
 enum { STEP_1HZ, STEP_DOT = 3, STEP_100KHZ = 6, STEP_10MHZ = 8 };
 
 static int step_pos(void)
@@ -395,26 +338,19 @@ static uint32_t step_hz(void)
     return hz[step_pos()];
 }
 
-/* Own: the tuning step belongs to the operator, not to the mode class. Every change of the mode
- * of cur() (mode key, CAT, AUTO MODE when entering a band plan segment, band / memory recall,
- * scan, settings) carries wp.digit[] and the step_dot bit from the old class to the new one:
- * SSB -> AM must not turn a 1 kHz step into a 10 MHz one. */
 static void step_carry(int old_mode, int new_mode)
 {
     int a = mode_class(old_mode), b = mode_class(new_mode);
     if (a == b)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     wp.digit[b] = wp.digit[a];
     step_dot = (step_dot & ~(1u << b)) | ((step_dot >> a & 1) << b);
 }
 
-/* The digipot powers up at full volume. A boot-time write can get lost (stock retries 3 times
- * with 100 ms pauses, 0x08030890; we used to ignore the result): a failed write is retried from
- * radio_poll every 100 ms, and the volume is written once more 1 s after boot. */
 static uint32_t vol_retry_at;
 static bool vol_retry;
 
-/* Stock volume curve (0x0802b3d4): 0..46 -> digipot 0..127, 0 mutes the HP driver. */
+/* Stock volume curve (0x0802b3d4): 0..46 -> digipot 0..127. */
 static void apply_volume(void)
 {
     int v = wp.volume, pot;
@@ -433,7 +369,7 @@ static void apply_volume(void)
     else
         codec_hp_gain(v ? 28 : -7);
     if (volume_set(pot) < 0) {
-        vol_retry = true;
+        vol_retry = true;    /* once more after the digipot had time to settle */
         vol_retry_at = millis() + 100;
     }
 }
@@ -450,16 +386,10 @@ static void apply_pb0(void)
     GPIOB->MODER = (GPIOB->MODER & ~3u) | 1u;
 }
 
-/* LO offset per mode in RX, as stock radio_trx_task: CW -tone, CWR +tone, AM +100 Hz;
- * NFM (own) +100 Hz too, so an unmodulated carrier is not taken out by the DC block. */
 static bool txing;
-static bool ext_ptt;            /* PC4 (rear connector PTT line, active low), debounced; see radio_poll */
+static bool ext_ptt;
 static uint16_t adc_raw3, adc_rawvref, adc_rawtemp, adc_rawvbat;
 
-/* Own RIT / XIT: one offset for the receiver (RIT), the transmitter (XIT) or both; the dial frequency
- * stays. While one of them is on the tune encoder turns the offset; switching both off zeroes it, and
- * it is never stored. It belongs to the VFO / memory channel, frequency and mode it was switched on
- * with: apply_freq() drops it as soon as any of them changes (band, mode, A/B, V/M, CAT). */
 #define RIT_MAX  9990
 #define RIT_STEP 10
 static bool rit_on, xit_on;
@@ -487,7 +417,7 @@ static void offset_toggle(bool *which)
         rit_ch = wp.mem_ch;
     }
     *which = !*which;
-    if (!offset_on())
+    if (!offset_on())    /* RIT: the dial does not use the step */
         rit_hz = 0;
 }
 
@@ -503,8 +433,6 @@ static int32_t rx_offset(void)
     return rit_on ? rit_hz : 0;
 }
 
-/* Split (stock flags bit2): RX on the current VFO, TX on the other one (frequency only; the mode
- * stays the current VFO's). Not in memory mode: stock refuses TX there (error beep). */
 static uint32_t tx_freq(void)
 {
     return ((wp.flags & WP_FLAG_SPLIT) && !memory_mode() ? wp.vfo[!wp.cur_vfo].freq : cur()->freq) +
@@ -528,13 +456,14 @@ static void apply_freq(void);
 static void fm_enter(void);
 static void draw_list_title(const char *text, int pos, int n);
 static void toggle_vm(void);
+/* ---- Band scan (own) ---- */
 static void scan_stop(void);
 static void scan_toggle(void);
 static void scan_start(bool cont);
 static void scan_next(uint32_t now);
 static void scan_store(void);
 
-/* FILT group of a mode, -1 for CW / CWR (they use CWF; the band-pass is not in their chain). */
+/* FILT group of a mode, -1 for CW / CWR. */
 static int filt_group(int mode)
 {
     switch (mode) {
@@ -552,9 +481,6 @@ static void apply_filters(void)
     static const float cw_bw[3] = {50, 250, 500};
     float bw = cw_bw[stock_settings.cw_filter];
     audio_set_cw_filter(stock_settings.cw_tone, bw);
-    /* Own FILT per mode group (RX and TX share the taps); NFM from 300 Hz: no CTCSS hum.
-     * In CW/CWR the 191-tap FIR provides the steep skirt (>75 dB stopband); for 50 Hz the two
-     * biquads narrow the passband on top of a 100 Hz FIR. */
     audio_set_low_cut(low_cut_hz);
     int fg = filt_group(cur()->mode);
     if (fg < 0) {
@@ -563,12 +489,12 @@ static void apply_filters(void)
         if (lo < 50.0f)
             lo = 50.0f;
         audio_set_rx_filter(lo, stock_settings.cw_tone + 0.5f * w);
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         audio_set_rx_filter(fg == FILT_NFM ? 300 : 20, filt_hi[fg] * 100.0f);
     }
 }
 
-/* Own RX EQ: active in all modes except L-D / U-D (data decoders want flat audio). */
+/* Own RX EQ. */
 static void apply_rx_eq(void)
 {
     int m = cur()->mode;
@@ -578,8 +504,6 @@ static void apply_rx_eq(void)
         audio_set_rx_eq(rx_eq[0] - 12, rx_eq[1] - 12, rx_eq[2] - 12);
 }
 
-/* Own NR: in the RX chain of every mode except the data modes (decoder software wants the
- * unprocessed audio). TX-safe (only a request to the DSP interrupt). */
 static bool nr_active(int mode)
 {
     return nr_on && mode != MODE_LD && mode != MODE_UD;
@@ -596,8 +520,6 @@ static void apply_notch(void)
     audio_set_notch(notch_on, notch_hz, notch_q);
 }
 
-/* Own impulse noise blanker: every mode, on the 48 kHz I/Q front end; TX-safe (a request to the
- * DSP interrupt only). */
 static void apply_nb(void)
 {
     audio_set_nb(nb_on ? nb_level : 0);
@@ -618,9 +540,6 @@ static void apply_mode(void)
     apply_freq();                       /* LO offset depends on the mode */
 }
 
-/* Band of the stock per-band TX IQ table (0x08038bb8): <2, 2-4, 4-7, 7-10, 10-14, 14-18, 18-21,
- * 21-24, 24-28, 28-30 MHz. Stock's first entry starts at 5.5 MHz (a typo: nothing matches below
- * 2 MHz there); here band 0 covers everything below 2 MHz. */
 static int txiq_band(uint32_t f)
 {
     static const uint32_t lim[9] = {2000000, 4000000, 7000000, 10000000, 14000000, 18000000,
@@ -650,18 +569,18 @@ static void apply_freq(void)
 static void apply_all(void)
 {
     apply_preamp();
-    apply_mode();
+    apply_mode();                       /* RX routing, demodulator, LO offset */
 }
 
 void radio_set_freq(uint32_t hz)
 {
     cur()->freq = hz < F_MIN ? F_MIN : hz > F_MAX ? F_MAX : hz;
-    apply_freq();
+    apply_freq();                       /* LO offset depends on the mode */
 }
 
 static bool fm_channels_changed;
 
-/* Stock power-off (0x08029d6c) saves the FM channels, work params and band slots. */
+/* Stock power-off (0x08029d6c) saves the FM channels. */
 void radio_save(void)
 {
     if (state == UI_FM)
@@ -679,21 +598,18 @@ void radio_toggle_backlight(void)
         beep(523, 100);                 /* stock sequence 0x08038a24 */
 }
 
-/* Stock power-off (0x08029d6c): save, mute, RF lines and relays off, falling three-tone beep
- * (0x080389dc: 392, 330, 262 Hz x 100 ms) under the power-off screen for 2 s, backlight off,
- * drop the latch. */
 void radio_power_off(void)
 {
     radio_tx_stop();
     radio_save();
     fm_mute(true);
-    delay_ms(50);
+    delay_ms(50);                       /* key scans only run since the tick hook was set */
     codec_hp_gain(-7);
     codec_hpr_gain(-7);
     board_rf_off_state();
     rf_off();
     lcd_clear();
-    /* "73" in the big WFM digits, the call sign (or brand line) under it as on the boot screen. */
+    /* "73" in the big WFM digits. */
     lcd_text_f(&font_fm, (128 - lcd_text_width(&font_fm, "73")) / 2, 8, "73", false);
     draw_caption();
     lcd_flush();
@@ -725,12 +641,9 @@ void radio_set_mode(int m)
 {
     step_carry(cur()->mode, m);
     cur()->mode = m;
-    apply_mode();
+    apply_mode();                       /* RX routing, demodulator, LO offset */
 }
 
-/* Own AUTO MODE: mode for a move from `from` to `to` Hz (from = 0: always a new segment). Only
- * entering another band plan segment changes the mode, so a mode picked by hand stays inside it;
- * CWR counts as CW, frequencies outside the plan keep the mode. */
 static int auto_mode_for(uint32_t from, uint32_t to, int mode)
 {
     int seg = bandplan_find(to);
@@ -747,7 +660,7 @@ static void memory_recall(int ch)
         step_carry(mem_work.mode, memories[ch].mode);
     wp.mem_ch = ch;
     mem_work = memories[ch];
-    apply_all();
+    apply_all();                        /* HF filters, LO, demodulator */
 }
 
 static int wrap_ch(int ch)
@@ -755,7 +668,7 @@ static int wrap_ch(int ch)
     return ch < 0 ? NUM_MEMORIES - 1 : ch >= NUM_MEMORIES ? 0 : ch;
 }
 
-/* Memory mode: step to the next valid channel in direction dir (stock 0x080263fa + 0x08032634). */
+/* Memory mode. */
 static void memory_step(int dir)
 {
     int ch = memory_find(wrap_ch(wp.mem_ch + dir), dir);
@@ -763,10 +676,7 @@ static void memory_step(int dir)
         memory_recall(ch);
 }
 
-/* ---- TX ----
- * Stock radio_trx_task order. RX->TX: PB1 (T/R) = 1, codec to TX routing, PA8 = 0, PC5 (PA)
- * = 1, LED red (PC10 = 0), PA15 = 1. TX->RX in reverse. Own addition: 10 ms for the T/R relay
- * before the PA is enabled and a 10 ms output ramp on both edges. */
+/* ---- TX (as stock radio_trx_task) ---- */
 static void pin(GPIO_TypeDef *port, int n, bool on)
 {
     port->BSRR = on ? 1u << n : 1u << (n + 16);
@@ -780,14 +690,14 @@ bool radio_tx_active(void)
 int radio_tx_start(int signal, int power_idx)
 {
     if (txing)
-        return 0;
+        return 0;                       /* TX: carrier exactly on the dial frequency */
     if (state == UI_FM)
         return -1;
     if ((wp.flags & WP_FLAG_SPLIT) && memory_mode()) {      /* stock 0x0802a136: no TX in split + memory */
         static uint32_t last_beep;
         if (!last_beep || millis() - last_beep > 1000) {
             last_beep = millis() | 1;
-            beep(523, 100);
+            beep(523, 100);    /* stock sequence 0x08038a24 */
         }
         return -1;
     }
@@ -811,13 +721,13 @@ int radio_tx_start(int signal, int power_idx)
     audio_tx_ramp(signal != AUDIO_TX_CARRIER);     /* CW: the keyer ramps the carrier */
     txing = true;
     dirty = true;
-    return 0;
+    return 0;    /* TX: carrier exactly on the dial frequency */
 }
 
 void radio_tx_stop(void)
 {
     if (!txing)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     audio_tx_ramp(false);
     delay_ms(15);
     pin(GPIOC, 5, false);               /* PA off */
@@ -833,8 +743,6 @@ void radio_tx_stop(void)
 
 /* ---- CAT access (cat.c) ---- */
 
-/* Frequency / mode / VFO changes are refused while transmitting (no relay switching under
- * power) and in WFM (the HF chain is off). */
 bool radio_cat_can_tune(void)
 {
     return !txing && state != UI_FM;
@@ -850,8 +758,6 @@ int radio_vfo_mode(int v)
     return wp.vfo[v & 1].mode;
 }
 
-/* Set VFO v (A = 0, B = 1) directly, as stock CI-V 0x25 / 0x26; applied if it is the one in
- * use. freq 0 / mode < 0 = keep. */
 void radio_set_vfo(int v, uint32_t freq, int mode)
 {
     vfo_t *p = &wp.vfo[v & 1];
@@ -863,7 +769,7 @@ void radio_set_vfo(int v, uint32_t freq, int mode)
         p->mode = mode;
     }
     if (!memory_mode() && p == cur())
-        apply_mode();
+        apply_mode();    /* RX routing, demodulator, LO offset */
     dirty = true;
 }
 
@@ -877,7 +783,7 @@ void radio_select_vfo(int v)
 {
     wp.cur_vfo = v < 0 ? !wp.cur_vfo : v & 1;
     if (!memory_mode())
-        apply_all();
+        apply_all();    /* HF filters, LO, demodulator */
     dirty = true;
 }
 
@@ -937,7 +843,7 @@ int radio_volume(void)
 void radio_set_volume(int v)
 {
     wp.volume = v < 0 ? 0 : v > 46 ? 46 : v;
-    apply_volume();
+    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
     dirty = true;
 }
 
@@ -966,9 +872,6 @@ int radio_filter_hz(void)
     return fg < 0 ? cw_bw[stock_settings.cw_filter] : filt_hi[fg] * 100;
 }
 
-/* Stock boot screen (0x0803458c): backlight from flags bit8, rising beep (0x080389b0: 261.6,
- * 329.6, 392 Hz x 100 ms) if beep is on, logo @(39,0), call sign (default: brand name; ours: "G106 OPEN")
- * centred in (0,49)-(127,63), 3 s. Audio is still off (no demod mode set yet), as stock unmutes later. */
 static void boot_screen(void)
 {
     lcd_backlight(wp.flags & WP_FLAG_BACKLIGHT);
@@ -990,7 +893,7 @@ static void boot_screen(void)
 
 static void apply_keyer(void);
 
-/* Everything that follows the stored settings (boot, factory reset from SETTINGS). */
+/* Everything that follows the stored settings. */
 static void apply_settings(void)
 {
     offset_off();
@@ -1012,26 +915,23 @@ static void apply_settings(void)
     audio_set_agc(agc_mode);
     cwdec_set_level(cw_dec_level);
     apply_keyer();
-    apply_volume();
+    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
     vol_retry = true;                   /* once more after the digipot had time to settle */
     vol_retry_at = millis() + 1000;
     apply_preamp();
     apply_pb0();
     apply_contrast();
     vc_set_ref_cal(freq_cal);
-    apply_all();
+    apply_all();                        /* HF filters, LO, demodulator */
 }
 
 static void draw_msgbox(void);
 
-/* Stock FACTORY RESET (boot 0x0803458c): MODE held at power-on asks "FACTORY RESET?", YES = F1 /
- * F2, NO = F3 / F4; then the defaults are written and boot goes on after all keys are released
- * (stock waits at most 10 s). Own: the own block is reset too (settings_factory_reset). */
 static void factory_reset_prompt(void)
 {
     delay_ms(50);                       /* key scans only run since the tick hook was set */
     if ((input_keys_down() & KEY_MODE) != KEY_MODE)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     lcd_backlight(true);
     lcd_clear();
     msgbox_title = TR("FACTORY RESET?", "СБРОС НАСТРОЕК?");
@@ -1076,9 +976,6 @@ void radio_init(void)
     apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
     factory_reset_prompt();
     boot_screen();
-    /* Cold power-on can leave the I2S slaves shifted while the codec's clocks settle (S9+50 noise);
-     * after the 3 s boot screen BCLK / WCLK are stable and audio is still AUDIO_OFF, so re-lock
-     * silently now before starting RX. */
     audio_i2s_restart();
     keyer_init();
     apply_settings();
@@ -1087,16 +984,13 @@ void radio_init(void)
         fm_enter();
 }
 
-/* Stock band change (0x08031d88): save the VFO into its slot, load the next slot.
- * Own: in HAM mode (not FULL) the slot list is 1,3,5,7,9,11,13,15,17,18,19 (CB slot 18 added
- * between 17 and 19); FULL keeps stock 0..20. */
 static void band_step(int dir)
 {
     int slot = band_slot_of(cur()->freq), next;
     if (wp.flags & WP_FLAG_FULLBAND) {
         next = slot + dir;
         next = next < 0 ? 20 : next > 20 ? 0 : next;
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         static const uint8_t ham_slots[11] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 18, 19};
         int idx = slot == 18 ? 9 : slot == 19 ? 10 : (slot - 1) / 2;
         next = ham_slots[((idx + dir) % 11 + 11) % 11];
@@ -1109,7 +1003,7 @@ static void band_step(int dir)
         v.mode = auto_mode_for(0, v.freq, v.mode);
     step_carry(cur()->mode, v.mode);
     *cur() = v;
-    apply_all();
+    apply_all();                        /* HF filters, LO, demodulator */
 }
 
 static void fmt_freq(char *buf, uint32_t f)
@@ -1118,8 +1012,6 @@ static void fmt_freq(char *buf, uint32_t f)
              (unsigned long)(f / 1000 % 1000), (unsigned long)(f % 1000));
 }
 
-/* Big frequency; the character at step cursor position `hl` (step_pos: STEP_10MHZ .. STEP_1HZ, own:
- * also the kHz / Hz dot) is drawn inverted, hl < 0: no highlight. */
 static void draw_main_freq(uint32_t f, int hl)
 {
     char s[12], one[2] = {0};
@@ -1132,9 +1024,6 @@ static void draw_main_freq(uint32_t f, int hl)
     }
 }
 
-/* Own CW decoder: runs in CW / CWR with the decoder on, in RX on the main screens (also while
- * the SETTINGS menu is open), not for 150 ms after TX (relay switching). Frames come from the
- * DSP interrupt (audio_cwdec_read); a new character asks for a redraw. */
 static bool cwdec_shown(int mode)
 {
     return cw_dec && (mode == MODE_CW || mode == MODE_CWR);
@@ -1165,9 +1054,6 @@ static void cwdec_poll(uint32_t now)
     }
 }
 
-/* Decoded text on the VFO B line (y 31), newest character on the right end; speed at the right
- * edge, drawn inverted while the detector sees the key down (tuning aid). In memory mode the
- * "MEMO" tag keeps x >= 85 and the speed is not shown. The text starts at `left` or later. */
 static void draw_cwdec(int left)
 {
     char t[CWDEC_TEXT_N + 1];
@@ -1181,26 +1067,21 @@ static void draw_cwdec(int left)
         int w = lcd_text_width(&font8, t);
         lcd_text_f(&font8, 127 - w, 31, t, cwdec_key());
         right = 127 - w - 3;
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         right = 83;
     }
     int n = cwdec_text(t, (right - left + 1) / 6);
     lcd_text_f(&font8, right + 1 - n * 6, 31, t, false);
 }
 
-/* Squelch threshold of the current mode on the S-meter scale (0..100 = -121..-21 dBm), 0 = off
- * (or the squelch switched off). */
 static int sql_level(void)
 {
     if (!sql_on)
-        return 0;
+        return 0;                       /* TX: carrier exactly on the dial frequency */
     int m = cur()->mode;
     return m == MODE_NFM ? nfm_sql * 2 : m == MODE_LSB || m == MODE_USB ? ssb_sql * 2 : 0;
 }
 
-/* Squelch gate (NFM, SSB) from the FFT S-meter level of each new scope frame (~40 ms): opens at
- * the threshold, closes 3 dB below it after a hang (NFM 150 ms: no chopping on short fades; SSB
- * 500 ms: no carrier, the level drops between words). */
 static void squelch_poll(bool fresh, uint32_t now)
 {
     uint32_t sql_now = now;
@@ -1226,8 +1107,6 @@ static void squelch_poll(bool fresh, uint32_t now)
     audio_set_sql_gate(open && !(scan_on && (int32_t)(sql_now - scan_mute_until) < 0));
 }
 
-/* Passband of the receiver for the S-meter: offsets from the LO in Hz, + = higher RF. The lowest
- * 150 Hz next to the LO stay out in SSB / data (DC, hum). */
 #define METER_LO_MIN 150.0f
 static void meter_band(float *lo, float *hi)
 {
@@ -1237,7 +1116,7 @@ static void meter_band(float *lo, float *hi)
         float c = m == MODE_CW ? stock_settings.cw_tone : -stock_settings.cw_tone;
         *lo = c - cw_half[stock_settings.cw_filter];
         *hi = c + cw_half[stock_settings.cw_filter];
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     float h = filt_hi[fg] * 100.0f;
     if (m == MODE_AM || m == MODE_NFM) {
@@ -1245,7 +1124,7 @@ static void meter_band(float *lo, float *hi)
             h += nfm_dev_hz[nfm_dev];                   /* Carson */
         *lo = -100 - h;                                 /* the LO is 100 Hz above the carrier */
         *hi = -100 + h;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     float l = low_cut_hz > METER_LO_MIN ? low_cut_hz : METER_LO_MIN;
     bool lsb = m == MODE_LSB || m == MODE_LD;
@@ -1253,10 +1132,6 @@ static void meter_band(float *lo, float *hi)
     *hi = lsb ? -l : h;
 }
 
-/* Stock S-meter 0x0802f848: dBm (FFT based, see spectrum.c) clamped to -121..-21, smoothed
- * (attack 0.5, decay 0.05) to a 0..100 level; S0 = -121 dBm, 6 dB per S unit, S9 = 48;
- * bar x 25.., peak held 50 frames; the scale text follows the held peak. Own: dB over S9 in 5 dB
- * steps, rounded down (stock writes S9+10 from S9 + 1 dB on). */
 static void draw_smeter_at(int y0)
 {
     float dbm = spectrum_dbm();
@@ -1273,7 +1148,7 @@ static void draw_smeter_at(int y0)
     } else if (smeter_hold == 0) {
         smeter_peak = 0;
         shown = lvl;
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         smeter_hold--;
         shown = smeter_peak;
     }
@@ -1310,15 +1185,14 @@ static void draw_smeter(void)
     draw_smeter_at(42);
 }
 
-/* Centre marker column: x 63, CW/CWR shifted by the tone (same math as the scope marker). */
+/* Centre marker column: x 63. */
 static int scope_marker_x(void)
 {
     int off = (int)(stock_settings.cw_tone * 128.0f * (scope_zoom / 10.0f) / 48000.0f + 0.5f);
     return 63 + (cur()->mode == MODE_CW ? off : cur()->mode == MODE_CWR ? -off : 0);
 }
 
-/* Own: top centre tick for the BIG SCOPE + waterfall layout — check mark (5/3/1 px in the
- * top 3 spectrum rows). */
+/* Own: top centre tick for the BIG SCOPE + waterfall layout — check mark (5/3/1 px in the top 3 spectrum rows). */
 static void draw_center_tick(int top)
 {
     int m = scope_marker_x();
@@ -1346,7 +1220,7 @@ static void audio_band(float *lo, float *hi)   /* полоса приёма по
         float a = c - 0.5f * w, b = c + 0.5f * w;
         if (a < 50) a = 50;
         if (m == MODE_CW) { *lo = a; *hi = b; } else { *lo = -b; *hi = -a; }
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     float h = filt_hi[fg] * 100.0f;
     if (m == MODE_AM) { *lo = -100 - h; *hi = -100 + h; return; }
@@ -1396,10 +1270,6 @@ static void draw_passband(void)
     lcd_text_f(&font6, 128 - rw, 58, r, false);
 }
 
-/* Stock scope 0x0802f4f0: columns smoothed 0.2 new + 0.8 old, filled from the bottom.
- * Tuning marker with stock timing: shown for 50 scope draws after the frequency changes (stock
- * counter 0x20000338), at x 63 (CW/CWR: shifted by the tone). Deviation (user request): a plain
- * full-height line over the spectrum instead of stock's triangle + bar. */
 static void draw_scope(int bottom, int height)
 {
     static uint32_t marker_freq;
@@ -1447,8 +1317,6 @@ static void draw_labels(const char *const labels[4])
     }
 }
 
-/* Soft-key panel (stock 0x0802f76c): labels + "[page/5]". emWin draws text with background,
- * so the page indicator cuts a gap into the double rule. */
 static void draw_panel(void)
 {
     char t[8];
@@ -1469,8 +1337,7 @@ static void draw_panel(void)
     lcd_text_f(&font8, 6, 45, t, false);
 }
 
-/* Text centred in a box (emWin GUI_DispStringInRect with GUI_TA_HCENTER | GUI_TA_VCENTER),
- * '\n' separates lines. */
+/* Text centred in a box (emWin GUI_DispStringInRect with GUI_TA_HCENTER | GUI_TA_VCENTER), '\n' separates lines. */
 static void text_in_rect(const char *s, int x0, int y0, int x1, int y1)
 {
     int lines = 1;
@@ -1491,7 +1358,7 @@ static void text_in_rect(const char *s, int x0, int y0, int x1, int y1)
     }
 }
 
-/* Stock message box 0x0802f7bc: title box (10,5)-(117,18), body box (10,18)-(117,52). */
+/* Stock message box 0x0802f7bc: title box (10,5)-(117,18). */
 static void msgbox(const char *title, const char *text)
 {
     msgbox_title = title;
@@ -1510,10 +1377,7 @@ static void draw_msgbox(void)
 }
 
 /* Stock VER screen 0x0803198c, with this firmware's identity. */
-/* ---- CSN: call sign editor (stock 0x08033dec). The tune dial moves a cursor over a strip of
- * ten consecutive ASCII characters (0x20..0x7E, wraps) and scrolls it at the ends; dial push
- * appends the character under the cursor (max 15), F2 / F3 delete the last one, F4 saves (empty
- * clears), F1 quits. Shown at boot instead of the brand line. */
+/* ---- CSN: call sign editor ---- */
 #define CSN_MAX 15
 #define CSN_CHARS 95
 static char csn_buf[MSG_LEN + 1];
@@ -1576,15 +1440,15 @@ static void csn_close(void)
 {
     if (csn_msg >= 0) {                 /* back to the message list, which keeps menu_back */
         state = UI_MSG;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     state = menu_back ? UI_MENU : UI_MAIN;
-    menu_back = false;
+    menu_back = false;    /* opened from the soft key, not from the menu */
 }
 
 static void csn_key(int code)
 {
-    if (code == KEY_F1) {
+    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
         csn_close();
     } else if (code == KEY_F2 || code == KEY_F3) {
         if (csn_len > 0)
@@ -1614,8 +1478,6 @@ static void csn_dial(int d)
     }
 }
 
-/* Stock apply functions 0x080333a8 ..: KS / KM / IMB / CWR (value name "2.0".. as a number) /
- * QSK time / CWT go to the keyer. */
 static void apply_keyer(void)
 {
     keyer_set_speed(stock_settings.key_speed);
@@ -1626,9 +1488,6 @@ static void apply_keyer(void)
     keyer_set_tone(stock_settings.cw_tone);
 }
 
-/* QSK soft key / menu item (stock 0x08032c0c): toggles the saved flag and copies it to the keyer.
- * The keyer itself starts with QSK enabled after power-up whatever the saved flag is (stock init
- * 0x20002008+0x24 = 1, nothing else copies the flag), so a straight key works right away. */
 static void toggle_qsk(void)
 {
     wp.flags ^= WP_FLAG_QSK;
@@ -1646,13 +1505,11 @@ static void setting_set(const setting_t *s, int v)
         *(uint8_t *)s->var = v;
     else
         *(int16_t *)s->var = v;
-    /* DSP filters follow the filter settings; in TX (SETTINGS menu) only the taps change,
-     * the RX routing comes back with radio_tx_stop(). */
     if (s == &set_cw_tone || s == &set_cw_flt || s == &set_low_cut || (s >= set_filt && s < set_filt + FILT_COUNT)) {
         if (txing)
             apply_filters();
         else
-            apply_mode();
+            apply_mode();    /* RX routing, demodulator, LO offset */
     }
     if (s == &set_mic_gain && txing)
         codec_micpga(mic_gain);         /* live while talking from the SETTINGS menu */
@@ -1709,7 +1566,7 @@ static void commit_setting(const setting_t *s, int value, int orig)
 {
     if (value == orig) {
         setting_set(s, orig);
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     setting_set(s, value);
     int err = s->store == ST_SETTINGS ? settings_save_settings()
@@ -1723,7 +1580,7 @@ static void commit_setting(const setting_t *s, int value, int orig)
 
 static void popup(const char *text);
 
-/* Own: value hint after the setting editor closes (ZOOM kHz span, CW tone/filter, RX high cut). */
+/* Own: value hint after the setting editor closes. */
 static char popup_buf[28];
 static void edit_hint(const setting_t *s)
 {
@@ -1738,18 +1595,18 @@ static void edit_hint(const setting_t *s)
     } else if (s >= set_filt && s < set_filt + FILT_COUNT) {
         int v = setting_get(s);
         snprintf(popup_buf, sizeof popup_buf, "%s %d.%d %s", s->label, v / 10, v % 10, TR("kHz", "кГц"));
-    } else {
-        return;
+    } else {                            /* three lines of 21 characters, then a cursor */
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     popup(popup_buf);
 }
 
 static void close_edit(bool save)
 {
-    state = UI_MAIN;
+    state = UI_MAIN;    /* any other key leaves */
     if (!save) {
         setting_set(edit, edit_orig);
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     commit_setting(edit, edit_value, edit_orig);
     edit_hint(edit);
@@ -1837,7 +1694,7 @@ static void open_mc(void)
         ch = memory_find(0, 1);
     if (ch < 0) {
         msgbox(TR("INFO", "ИНФО"), TR("NO VALID MOMOEY!", "ПАМЯТЬ ПУСТА!"));     /* sic, as stock */
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     dlg_ch = ch;
     state = UI_MC;
@@ -1847,23 +1704,21 @@ static void toggle_vm(void)
 {
     if (memory_mode()) {
         wp.flags &= ~WP_FLAG_MEMORY;
-        apply_all();
-        return;
+        apply_all();    /* HF filters, LO, demodulator */
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     int ch = memory_find(wp.mem_ch, 1);
     if (ch < 0)
-        return;                                 /* no stored channel: stay in VFO mode */
+        return;                         /* stock: only QUIT and PB0 while seeking */
     wp.flags |= WP_FLAG_MEMORY;
     memory_recall(ch);
 }
 
-/* ---- Band scan (own): 1 kHz steps over the range of scan_band, stops on a station or at the
- * end of the range. No memory mode: the frequency is tuned in place. ---- */
 static void scan_stop(void)
 {
     scan_on = false;
     scan_paused = false;
-    scan_skip = false;
+    scan_skip = false;    /* left the band of the station we stopped on */
     dirty = true;
 }
 
@@ -1880,15 +1735,13 @@ static void scan_set_freq(uint32_t f, uint32_t now)
     uint32_t from = cur()->freq;
     radio_set_freq(f);
     int m = auto_mode_for(from, cur()->freq, cur()->mode);
-    if (m != cur()->mode && !txing)
+    if (m != cur()->mode && !txing)    /* a mode change would reroute the codec in TX */
         radio_set_mode(m);
     scan_at = now + scan_dwell_ms;
     scan_mute_until = now + SCAN_SETTLE_MS;
     dirty = true;
 }
 
-/* cont = false: start at the lower edge of the band. cont = true: one step up from the current
- * frequency (the lower edge if the radio is outside the band). */
 static void scan_start(bool cont)
 {
     uint32_t now = millis();
@@ -1901,7 +1754,7 @@ static void scan_start(bool cont)
     if (f > hi) {
         popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
         dirty = true;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     scan_on = true;
     scan_paused = false;
@@ -1912,7 +1765,7 @@ static void scan_start(bool cont)
 static void scan_toggle(void)
 {
     if (scan_on)
-        scan_stop();
+        scan_stop();    /* any other key leaves the scan screen */
     else
         scan_start(true);
 }
@@ -1921,15 +1774,13 @@ static void scan_next(uint32_t now)
 {
     uint32_t f = cur()->freq + SCAN_STEP;
     if (f > bandscan_hi(scan_band)) {
-        scan_stop();
+        scan_stop();    /* any other key leaves the scan screen */
         popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     scan_set_freq(f, now);
 }
 
-/* F4 on the scan screen: store the current frequency in the first free memory channel.
- * The scan state (paused) is left alone; the message box shows the channel number. */
 static void scan_store(void)
 {
     static char scan_store_msg[16];
@@ -1942,13 +1793,13 @@ static void scan_store(void)
     }
     if (ch < 0) {
         msgbox(TR("INFO", "ИНФО"), TR("MEMORY FULL", "ПАМЯТЬ ПОЛНА"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     vfo_t rec = *cur();
     rec.flags = (rec.flags & 0x00FF) | 0xAA00;
     if (settings_write_memory(ch, &rec) < 0) {
         msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     snprintf(scan_store_msg, sizeof scan_store_msg, TR("CHANNEL %02d", "КАНАЛ %02d"), ch);
     msgbox(TR("INFO", "ИНФО"), scan_store_msg);
@@ -1957,10 +1808,10 @@ static void scan_store(void)
 static void scan_poll(bool fresh, uint32_t now)
 {
     if (!scan_on)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     if (state != UI_MAIN || txing) {
-        scan_stop();
-        return;
+        scan_stop();    /* any other key leaves the scan screen */
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if ((int32_t)(now - scan_at) < 0) {
         bool above = spectrum_dbm() + 121.0f >= (float)scan_thr();
@@ -1974,13 +1825,12 @@ static void scan_poll(bool fresh, uint32_t now)
                 dirty = true;
             }
         }
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         scan_next(now);
     }
 }
 
-/* ---- VERSION screen (own; stock VER only shows its version text): firmware version, build,
- * live state for diagnostics. Tune encoder scrolls, any key goes back (as stock). ---- */
+/* ---- VERSION screen (own) ---- */
 #ifndef FW_VERSION
 #define FW_VERSION "dev"
 #endif
@@ -2003,7 +1853,7 @@ static void open_version(void)
                      ver_i2c[0] ? " " : "NO ", dev[k].name);
     ver_top = 0;
     state = UI_VER;
-    panel_until = 0;
+    panel_until = 0;    /* the dial turns the offset now, not the page */
 }
 
 #define VER_ROWS 5                      /* rows after the title bar (version is in the title) */
@@ -2065,9 +1915,7 @@ static void draw_version(void)
     draw_scrollbar(ver_top, VER_ROWS, VER_VIS);
 }
 
-/* ---- EMERGENCY screen (own): a non-erasable table of emergency frequencies (src/emerg.c).
- * 5-row window; the dial moves the cursor, TUNE push applies the row (freq + mode, leaves memory
- * mode), F1..F4 leave. PTT is not allowed here (as VERSION). ---- */
+/* ---- EMERGENCY screen (own) ---- */
 #define EM_ROWS 5
 static int em_sel, em_top;
 
@@ -2092,7 +1940,7 @@ static void draw_emerg(void)
         if (i == em_sel) {
             lcd_fill(0, 12 + 9 * r, 123, 12 + 9 * r + 8, true);
             lcd_text_f(&font8, 4, 12 + 9 * r, t, true);
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             lcd_text_f(&font8, 4, 12 + 9 * r, t, false);
         }
     }
@@ -2100,22 +1948,10 @@ static void draw_emerg(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, hint)) / 2, 57, hint, false);
 }
 
-/* ---- TX IQ CAL (stock "SYSTEM CAL" -> "1.TX IQ CAL", 0x08032e00), opened from SETTINGS > CAL.
- * Stock edits the TX carrier-null DC offsets TXI / TXQ (settings +0x10 / +0x14, -1000000..1000000,
- * live in the DSP): TUNE push = I / Q, tune encoder = value x MAG, BAND- / BAND+ = MAG x1..x1000
- * (default x100), F1 BACK (asks "SAVE CHANGES?" NO / YES if anything changed), F2 TX on / off (TX without the microphone: only the carrier leakage
- * is left), F3 CLR (the selected value = 0), F4 SAVE (settings block). Own additions:
- *  - AMP / PHASE rows = the stock per-band TX IQ table (settings +0x18) for the band of the TX
- *    frequency; stock never applies it, here it corrects the TX I/Q balance (audio_set_tx_iq).
- *    TX on these rows sends a 1 kHz tone (USB, LSB in LSB / L-D / CWR): adjust for the least
- *    opposite sideband (1 kHz on the other side of the carrier) on another receiver.
- *  - Tune encoder = row cursor, TUNE push = edit the row (encoder = value), TUNE push again = done
- *    (stock: encoder always edits, TUNE push toggles I / Q); PTT transmits like F2 while held.
- *  - NO restores the old values (stock keeps the edited DC offsets live until power-off).
- *  - Keys work in TX (stock polls them in its own loop). Leaving the screen ends TX. ---- */
+/* ---- TX IQ CAL (stock SYSTEM CAL) ---- */
 enum { CAL_DC_I, CAL_DC_Q, CAL_AMP, CAL_PHASE, CAL_ROWS };
 static int cal_row, cal_mag = 2, cal_band;
-static bool cal_tx, cal_edit, cal_confirm;           /* cal_edit: the tune encoder changes the value, not the row */
+static bool cal_tx, cal_edit, cal_confirm;
 static int32_t cal_orig_dc[2];
 static int16_t cal_orig_iq[2];
 static const char *const cal_band_names[10] = {"160m", "80m", "60m", "40m", "30m", "20m", "17m",
@@ -2132,7 +1968,7 @@ static void open_txcal(void)
     state = UI_TXCAL;
 }
 
-/* TX signal of the screen: no modulation for the DC rows, a test tone for AMP / PHASE. */
+/* TX signal of the screen: no modulation for the DC rows. */
 static int cal_signal(void)
 {
     if (cal_row < CAL_AMP)
@@ -2159,7 +1995,7 @@ static void cal_dial(int d)
     if (cal_row < CAL_AMP) {
         int64_t v = *cal_dc(cal_row) + step;
         *cal_dc(cal_row) = v < -CAL_DC_MAX ? -CAL_DC_MAX : v > CAL_DC_MAX ? CAL_DC_MAX : (int32_t)v;
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         int16_t *p = &stock_settings.tx_iq[cal_band][cal_row - CAL_AMP];
         int64_t v = *p + step;
         *p = v < -CAL_IQ_MAX ? -CAL_IQ_MAX : v > CAL_IQ_MAX ? CAL_IQ_MAX : (int16_t)v;
@@ -2174,7 +2010,7 @@ static void cal_close(bool save)
     if (save) {
         if (settings_save_settings() < 0)
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         stock_settings.tx_dc_i = cal_orig_dc[0];
         stock_settings.tx_dc_q = cal_orig_dc[1];
         stock_settings.tx_iq[cal_band][0] = cal_orig_iq[0];
@@ -2195,13 +2031,13 @@ static bool cal_changed(void)
 static void cal_key(int code, bool lng)
 {
     if (lng)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     if (cal_confirm) {                  /* "SAVE CHANGES?": NO = discard, YES = save, both leave */
         if (code == KEY_F1)
             cal_close(false);
         else if (code == KEY_F4)
             cal_close(true);
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     switch (code) {
     case KEY_TUNE_PUSH:
@@ -2220,7 +2056,7 @@ static void cal_key(int code, bool lng)
         if (cal_changed()) {
             cal_tx = false;
             cal_confirm = true;
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             cal_close(false);
         }
         break;
@@ -2242,7 +2078,7 @@ static void cal_key(int code, bool lng)
     }
 }
 
-/* TX in the cal screen (radio_poll): F2 toggle or PTT; the signal follows the selected row. */
+/* TX in the cal screen (radio_poll): F2 toggle or PTT. */
 static void cal_poll_tx(bool ptt)
 {
     bool on = cal_tx || ptt;
@@ -2290,11 +2126,11 @@ static void draw_txcal(void)
     }
     lcd_text_f(&font8, x - lcd_text_width(&font8, mag_names[cal_mag]), 1, mag_names[cal_mag], true);
 
-    if (cal_confirm) {
+    if (cal_confirm) {                  /* "SAVE CHANGES?": NO = discard, YES = save, both leave */
         const char *ask = TR("SAVE CHANGES?", "СОХРАНИТЬ?");
         lcd_text_f(&font8, (128 - lcd_text_width(&font8, ask)) / 2, 24, ask, false);
         draw_labels(l_ask);
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     for (int r = 0; r < CAL_ROWS; r++) {
         int y = 11 + 9 * r;
@@ -2315,24 +2151,14 @@ static void draw_txcal(void)
             lcd_text_f(&font8, bx, y + 1, t, true);
             menu_chevron_left(bx - 5, y + 4, false);
             menu_chevron(122, y + 4, false);
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             lcd_text_f(&font8, 124 - w, y + 1, t, on);
         }
     }
     draw_labels(l_cal);
 }
 
-/* ---- SETTINGS menu (own, G90-style vertical menus, EN/RU): category list -> item list ->
- * submenus / editor.
- *   root: RECEIVE / TRANSMIT / CW / DISPLAY / SYSTEM / CALIBRATION
- *   tune encoder: cursor (wraps); while editing: value (fast spin = x10 on wide ranges)
- *   TUNE push / F4: open category or submenu, toggle 2-option items at once, open editor / OK
- *   TUNE push hold (0.5 s) / F1: back / cancel (editor -> submenu -> category -> root -> main screen)
- *   F1 long: leave the menu at once
- * Edited values are applied live; OK (F4 / TUNE push) stores them like the stock setting editor.
- * Cursor positions per category survive closing; opening SETTINGS always starts at the root
- * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
- * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
+/* ---- SETTINGS menu (own) ---- */
 struct mcat;
 typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG, MI_SCAN, MI_SCAN_CONT, MI_ADC, MI_EMERG } mi_kind_t;
 typedef struct {
@@ -2468,7 +2294,7 @@ static const mcat_t *const menu_cats[MENU_CATS] = {
 };
 
 static int menu_root_sel, menu_root_top;
-static int menu_cat = -1;               /* -1 = root category list, 0..MENU_CATS-1 = inside category */
+static int menu_cat = -1;
 static int menu_cat_sel[MENU_CATS], menu_cat_top[MENU_CATS];
 static const mcat_t *menu_sub;
 static int menu_sub_sel, menu_sub_top;
@@ -2498,8 +2324,8 @@ static void open_menu_at(int cat)
     menu_cat = cat;
     menu_sub = NULL;
     menu_editing = false;
-    menu_reset_ask = false;
-    panel_until = 0;
+    menu_reset_ask = false;    /* NO; TUNE push alone does not confirm */
+    panel_until = 0;    /* the dial turns the offset now, not the page */
     state = UI_MENU;
 }
 
@@ -2508,7 +2334,7 @@ static void open_menu(void)
     open_menu_at(-1);
 }
 
-/* Translated menu label of a setting (for the stock-style one-line editor), NULL if none. */
+/* Translated menu label of a setting. */
 static const char *setting_menu_label(const setting_t *s)
 {
     for (int c = 0; c < MENU_CATS; c++)
@@ -2574,7 +2400,7 @@ static void menu_value(const mitem_t *it, char *v, size_t n)
         const setting_t *s = it->arg;
         setting_text(s, menu_editing && s == edit ? edit_value : setting_get(s), v, n);
         trim(v);
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     switch (it->kind) {
     case MI_PREAMP: snprintf(v, n, "%s", cur()->flags & 1 ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ")); break;
@@ -2600,8 +2426,6 @@ static void menu_chevron_left(int x, int cy, bool on)
             lcd_pixel(x + k, y, on);
 }
 
-/* List screens (submenus, VERSION): inverted title bar, text left; on the right "TX" while
- * transmitting, else "pos/n" (pos 0 = none). */
 static void draw_list_title(const char *text, int pos, int n)
 {
     char t[12];
@@ -2621,7 +2445,7 @@ static void draw_list_title(const char *text, int pos, int n)
 static void draw_scrollbar_at(int y0, int top, int n, int rows)
 {
     if (n <= rows)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     int h = rows * 9 - 1;
     for (int y = y0; y <= y0 + h; y += 2)
         lcd_pixel(126, y, true);
@@ -2684,7 +2508,7 @@ static void draw_menu_editor(void)
         }
         draw_scrollbar_at(9, menu_ed_top, n, MENU_ROWS);
         draw_menu_footer(TR("CANCEL", "ОТМЕНА"), NULL, NULL, TR("OK", "ОК"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
 
     draw_list_title(tr(it->label), 0, 0);
@@ -2725,7 +2549,7 @@ static void draw_menu(void)
     lcd_clear();
     if (menu_editing) {
         draw_menu_editor();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (menu_reset_ask) {
         draw_list_title(TR("FACTORY RESET", "СБРОС НАСТРОЕК"), 0, 0);
@@ -2734,7 +2558,7 @@ static void draw_menu(void)
         for (int k = 0; k < 3; k++)
             lcd_text_f(&font8, (128 - lcd_text_width(&font8, tr(ask[k]))) / 2, 16 + 11 * k, tr(ask[k]), false);
         draw_menu_footer(TR("NO", "НЕТ"), NULL, NULL, TR("YES", "ДА"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
 
     if (menu_cat < 0) {
@@ -2750,7 +2574,7 @@ static void draw_menu(void)
         }
         draw_scrollbar_at(9, menu_root_top, MENU_CATS, MENU_ROWS);
         draw_menu_footer(TR("EXIT", "ВЫХОД"), NULL, NULL, TR("OPEN", "ОТКР"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
 
     const mcat_t *c = menu_cat_cur();
@@ -2760,7 +2584,7 @@ static void draw_menu(void)
     if (menu_sub) {
         snprintf(t, sizeof t, "%s>%s", tr(menu_cats[menu_cat]->name), tr(c->name));
         draw_list_title(lcd_text_width(&font8, t) <= 98 ? t : tr(c->name), sel + 1, n);
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         draw_list_title(tr(c->name), sel + 1, n);
     }
 
@@ -2776,7 +2600,7 @@ static void draw_menu(void)
         lcd_text_f(&font8, 5, y + 1, tr(it->label), on);
         if (menu_opens(it)) {
             menu_chevron(x1 - 6, y + 4, !on);
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             menu_value(it, v, sizeof v);
             int w = lcd_text_width(&font8, v);
             lcd_text_f(&font8, x1 - 3 - w, y + 1, v, on);
@@ -2790,9 +2614,7 @@ static void draw_menu(void)
     draw_menu_footer(TR("BACK", "НАЗАД"), NULL, NULL, right);
 }
 
-/* ---- SOFT KEYS (own): all 24 keys of a set on one screen, one row per page. Tune encoder = cursor
- * or, while assigning, the function; TUNE push / F4 = assign / OK (stored at once), F1 = back / cancel,
- * F2 = next set, F3 = defaults of the set (asks). ---- */
+/* ---- SOFT KEYS (own) ---- */
 static int sk_set, sk_pos, sk_orig;
 static bool sk_edit, sk_ask;
 
@@ -2814,7 +2636,7 @@ static void draw_keys(bool blink)
         const char *q = TR("DEFAULT KEYS?", "ВЕРНУТЬ ИСХОДНЫЕ?");
         lcd_text_f(&font8, (128 - lcd_text_width(&font8, q)) / 2, 26, q, false);
         draw_menu_footer(TR("NO", "НЕТ"), NULL, NULL, TR("YES", "ДА"));
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     snprintf(t, sizeof t, "%s: %s", tr(set_names[sk_set]), tr(key_fns[soft_keys[sk_set][sk_pos]].name));
     draw_list_title(t, 0, 0);
@@ -2877,7 +2699,7 @@ static void keys_key(int code, bool lng)
 static void keys_dial(int d)
 {
     if (sk_ask)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     uint8_t *fn = &soft_keys[sk_set][sk_pos];
     if (sk_edit)
         *fn = ((*fn + d) % FN_COUNT + FN_COUNT) % FN_COUNT;
@@ -2885,10 +2707,7 @@ static void keys_dial(int d)
         sk_pos = ((sk_pos + d) % KEY_SLOTS + KEY_SLOTS) % KEY_SLOTS;
 }
 
-/* ---- CW messages and beacon (own). MSG soft key / SETTINGS > CW > MESSAGES: list of the messages,
- * TUNE push / F4 = send, F2 = edit (call sign editor), F1 = back. '*' in a text = the call sign. Only
- * in CW / CWR. The beacon repeats one message with a pause and stops on any key, a paddle, PTT or a
- * change of frequency or mode; it never survives a power cycle. ---- */
+/* ---- CW messages and beacon (own) ---- */
 static bool beacon_on;
 static bool beacon_wait;                /* message done, pause running */
 static uint32_t beacon_at, beacon_freq;
@@ -2925,8 +2744,8 @@ static bool msg_send(int i)
     const char *raw = msg_text(i);
     unsigned n = 0;
     settings_read_callsign(call);
-    state = UI_MAIN;
-    menu_back = false;
+    state = UI_MAIN;    /* any other key leaves */
+    menu_back = false;    /* opened from the soft key, not from the menu */
     if (!is_cw(cur()->mode)) {
         popup(TR("ONLY IN CW", "ТОЛЬКО В CW"));
         return false;
@@ -2957,8 +2776,8 @@ static bool msg_send(int i)
 static void beacon_toggle(void)
 {
     if (beacon_on) {
-        msg_stop();
-        return;
+        msg_stop();    /* own: PTT takes over from a message / the beacon */
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     beacon_freq = cur()->freq;
     beacon_mode = cur()->mode;
@@ -2969,11 +2788,11 @@ static void beacon_toggle(void)
 static void beacon_poll(uint32_t now)
 {
     if (keyer_sending() && (state != UI_MAIN || !is_cw(cur()->mode)))
-        msg_stop();
+        msg_stop();    /* own: PTT takes over from a message / the beacon */
     if (!beacon_on)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     if (keyer_send_aborted() || state != UI_MAIN || cur()->freq != beacon_freq || cur()->mode != beacon_mode) {
-        msg_stop();
+        msg_stop();    /* own: PTT takes over from a message / the beacon */
         dirty = true;
     } else if (keyer_sending() || txing) {
         beacon_wait = false;
@@ -2986,7 +2805,7 @@ static void beacon_poll(uint32_t now)
     }
 }
 
-/* Line 2 while a message is sent (the text up to the character being sent) or the beacon waits. */
+/* Line 2 while a message is sent. */
 static bool msg_line(char *t, size_t n)
 {
     if (keyer_sending()) {
@@ -3026,9 +2845,9 @@ static void msg_key(int code, bool lng)
 {
     if (code == KEY_F1 || (lng && code == KEY_TUNE_PUSH)) {
         state = menu_back ? UI_MENU : UI_MAIN;
-        menu_back = false;
+        menu_back = false;              /* opened from the soft key, not from the menu */
     } else if (lng) {
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     } else if (code == KEY_F2) {
         csn_msg = msg_sel;
         open_csn();
@@ -3052,26 +2871,26 @@ static void menu_activate(void)
     if (menu_cat < 0) {
         menu_cat = menu_root_sel;
         menu_sub = NULL;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     const mitem_t *it = menu_item();
     if (it->kind == MI_SUB) {
         menu_sub = it->arg;
         menu_sub_sel = menu_sub_top = 0;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (it->kind == MI_SET) {
         const setting_t *s = it->arg;
         if (s->names && s->max - s->min == 1) {
             int cur_v = setting_get(s);
             commit_setting(s, cur_v == s->min ? s->max : s->min, cur_v);
-            return;
+            return;                     /* stock ignores the dial while seeking */
         }
         edit = s;
         edit_value = edit_orig = setting_get(s);
         menu_ed_top = 0;
         menu_editing = true;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     switch (it->kind) {
     case MI_PREAMP:
@@ -3104,11 +2923,11 @@ static void menu_activate(void)
         open_version();
         break;
     case MI_SCAN:
-        state = UI_MAIN;
+        state = UI_MAIN;                /* any other key leaves */
         scan_start(false);
         break;
     case MI_SCAN_CONT:
-        state = UI_MAIN;
+        state = UI_MAIN;                /* any other key leaves */
         scan_start(true);
         break;
     case MI_ADC:
@@ -3130,13 +2949,11 @@ static void menu_activate(void)
     }
 }
 
-/* SYSTEM > FACTORY RESET confirmed: the same defaults as the power-on reset (MODE held), applied
- * live, back to the main screen. Ignored while transmitting. */
 static void menu_factory_reset(void)
 {
     if (txing)
-        return;                         /* the question stays until RX */
-    menu_reset_ask = false;
+        return;                         /* stock: only QUIT and PB0 while seeking */
+    menu_reset_ask = false;    /* NO; TUNE push alone does not confirm */
     int rc = settings_factory_reset();
     menu_root_sel = menu_root_top = 0;
     menu_cat = -1;
@@ -3152,20 +2969,20 @@ static void menu_key(int code, bool lng)
 {
     if (menu_reset_ask) {
         if (lng && code == KEY_F1) {
-            menu_reset_ask = false;
-            state = UI_MAIN;
+            menu_reset_ask = false;     /* NO; TUNE push alone does not confirm */
+            state = UI_MAIN;    /* any other key leaves */
         } else if (code == KEY_F1 || (lng && code == KEY_TUNE_PUSH)) {
             menu_reset_ask = false;     /* NO; TUNE push alone does not confirm */
         } else if (!lng && code == KEY_F4) {
             menu_factory_reset();
         }
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (lng) {
         if (code == KEY_F1) {           /* F1 long: straight back to the main screen */
             if (menu_editing)
                 menu_end_edit(false);
-            state = UI_MAIN;
+            state = UI_MAIN;    /* any other key leaves */
         } else if (code == KEY_TUNE_PUSH) {
             if (menu_editing)
                 menu_end_edit(false);
@@ -3174,35 +2991,30 @@ static void menu_key(int code, bool lng)
             else if (menu_cat >= 0)
                 menu_cat = -1;
             else
-                state = UI_MAIN;
+                state = UI_MAIN;    /* any other key leaves */
         }
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (menu_editing) {
         if (code == KEY_F1)
             menu_end_edit(false);
         else if (code == KEY_F4 || code == KEY_TUNE_PUSH)
             menu_end_edit(true);
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
-    if (code == KEY_F1) {
+    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
         if (menu_sub)
             menu_sub = NULL;
         else if (menu_cat >= 0)
             menu_cat = -1;
         else
-            state = UI_MAIN;
+            state = UI_MAIN;    /* any other key leaves */
     } else if (code == KEY_F4 || code == KEY_TUNE_PUSH) {
         menu_activate();
     }
 }
 
-
-/* ---- DEBUG menu (own): hold the VER soft key (page 4, F4) for 1 s on the main screen. Live I2S /
- * codec diagnostics for the "I/Q swapped after power-on" problem, plus actions: IN / OUT SWAP
- * exchange L/R of the codec input (RX I/Q, TX mic) / output (TX I/Q), RESTART re-locks the I2S
- * slaves on the running codec clocks. Nothing is stored: every power-on starts clean. Tune
- * encoder = cursor, TUNE push = run the action, any other key = back. ---- */
+/* ---- DEBUG menu (own) ---- */
 enum { DBG_SWAP_IN, DBG_SWAP_OUT, DBG_RESTART, DBG_WS, DBG_SR, DBG_POS, DBG_LOAD, DBG_RESETS, DBG_ROWS };
 static int dbg_sel;
 #define DBG_VIEW 5                      /* list rows: the soft-key bar is not drawn here */
@@ -3211,7 +3023,7 @@ static void open_debug(void)
 {
     dbg_sel = 0;
     state = UI_DEBUG;
-    panel_until = 0;
+    panel_until = 0;    /* the dial turns the offset now, not the page */
 }
 
 static void dbg_row(int i, char *v, size_t n, const char **label)
@@ -3234,7 +3046,7 @@ static void dbg_row(int i, char *v, size_t n, const char **label)
     case DBG_POS: snprintf(v, n, "%lu/%lu", (unsigned long)in.rx_pos, (unsigned long)in.tx_pos); break;
     case DBG_LOAD: {
         uint32_t avg, max;
-        audio_cpu_load(&avg, &max);
+        audio_cpu_load(&avg, &max);     /* since the last call: one draw period */
         snprintf(v, n, "%lu%% / %lu%%", (unsigned long)avg, (unsigned long)max);
         break;
     }
@@ -3299,19 +3111,17 @@ static void toggle_nr(void)
         msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
 }
 
-/* Soft key k (0..3) of the page on screen. Long press: VER = DEBUG menu, QSK = QSK TIME, FILT = NR on /
- * off, NR = NR LEVEL, SQL = squelch on / off, the others nothing. */
 static void softkey(int k, bool lng)
 {
     int fn = soft_keys[keyset_of(cur()->mode)][key_page(0) * 4 + k];
     if (lng) {
-        panel_until = 0;
+        panel_until = 0;                /* the dial turns the offset now, not the page */
         switch (fn) {
         case FN_VER: open_debug(); break;
         case FN_QSK: open_edit(&set_qsk_time); break;
         case FN_FILT: toggle_nr(); break;
         case FN_NR: open_edit(&set_nr_level); break;
-        case FN_SQL:
+        case FN_SQL:    /* level of the current mode */
             sql_on ^= 1;
             popup(sql_on ? TR("SQL ON", "ПШ ВКЛ") : TR("SQL OFF", "ПШ ВЫКЛ"));
             if (settings_save_own() < 0)
@@ -3319,7 +3129,7 @@ static void softkey(int k, bool lng)
             break;
         default: break;
         }
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     panel_until = millis() + PANEL_MS;  /* stays open unless the key leaves the main screen */
     switch (fn) {
@@ -3332,7 +3142,7 @@ static void softkey(int k, bool lng)
     case FN_AB:
         wp.cur_vfo = !wp.cur_vfo;
         if (!memory_mode())
-            apply_all();
+            apply_all();    /* HF filters, LO, demodulator */
         break;
     case FN_MW: open_mw(); break;
     case FN_MC: open_mc(); break;
@@ -3373,13 +3183,13 @@ static void softkey(int k, bool lng)
     case FN_SETT: open_menu(); break;
     case FN_RIT:
         offset_toggle(&rit_on);
-        apply_freq();
+        apply_freq();                   /* LO again; TX-safe (same frequency, no routing) */
         panel_until = 0;                /* the dial turns the offset now, not the page */
         break;
     case FN_XIT:
         offset_toggle(&xit_on);
-        apply_freq();
-        panel_until = 0;
+        apply_freq();                   /* LO again; TX-safe (same frequency, no routing) */
+        panel_until = 0;                /* the dial turns the offset now, not the page */
         break;
     case FN_NR: toggle_nr(); break;
     case FN_AGC: open_edit(&set_agc); break;
@@ -3388,17 +3198,17 @@ static void softkey(int k, bool lng)
     case FN_LCUT: open_edit(&set_low_cut); break;
     case FN_DEC: open_edit(&set_cw_dec); break;
     case FN_MSG:
-        menu_back = false;
+        menu_back = false;              /* opened from the soft key, not from the menu */
         state = UI_MSG;
         break;
     case FN_BCN: beacon_toggle(); break;
     default: break;
     }
     if (state != UI_MAIN)
-        panel_until = 0;
+        panel_until = 0;                /* the dial turns the offset now, not the page */
 }
 
-/* Right part of the second line in memory mode / MW / MC: "MEMO|MW|MC" @85 + channel @115. */
+/* Right part of the second line in memory mode / MW / MC. */
 static void draw_channel_tag(const char *tag, int ch, bool show_tag)
 {
     char n[4];
@@ -3409,13 +3219,7 @@ static void draw_channel_tag(const char *tag, int ch, bool show_tag)
     lcd_text_f(&font8, 115, 31, n, false);
 }
 
-/* ---- WFM (stock 0x08033990) ----
- * Screen: "FM RADIO", frequency in 100 kHz in the huge font, labels QUIT < >.
- * Tune encoder: +-100 kHz (87.0..108.0 MHz). F2 / F3: SEEK down / up (100 kHz steps, a channel
- * with level > 9 stops it and is stored as 0xAA, passed ones are cleared). BAND- / BAND+: previous /
- * next stored channel. F1: back to HF. Volume encoder and volume push (PB0) work as usual.
- * The codec HP drivers are muted: the FM chip's audio goes straight to the amplifier.
- * Deviation: BAND-/BAND+ search from the current frequency (stock from the last stored channel). */
+/* ---- WFM (stock 0x08033990) ---- */
 static int fm_seek_dir;                 /* 0 = idle, +-1 = seeking */
 static bool fm_seek_level;              /* tuned, level read due at fm_seek_at */
 static uint32_t fm_seek_at;
@@ -3450,7 +3254,7 @@ static void fm_enter(void)
         wp.fm_freq = FM_MIN;
     state = UI_FM;
     wp.flags |= WP_FLAG_FM;
-    panel_until = 0;
+    panel_until = 0;    /* the dial turns the offset now, not the page */
     fm_seek_dir = 0;
     fm_mute(wp.volume == 0);
     delay_ms(100);
@@ -3462,11 +3266,11 @@ static void fm_exit(void)
     fm_mute(true);
     if (fm_channels_changed && settings_save_fm_channels() == 0)
         fm_channels_changed = false;
-    delay_ms(50);
-    state = UI_MAIN;
+    delay_ms(50);                       /* key scans only run since the tick hook was set */
+    state = UI_MAIN;    /* any other key leaves */
     wp.flags &= ~WP_FLAG_FM;
     codec_hpr_gain(0);                  /* init value */
-    apply_volume();
+    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
     apply_all();                        /* HF filters, LO, demodulator */
 }
 
@@ -3477,11 +3281,11 @@ static void fm_seek_start(int dir)
     fm_seek_at = millis();
 }
 
-/* One seek step per call when due: tune, 50 ms later read the level, next step 50 ms after that. */
+/* One seek step per call when due: tune, 50 ms later read the level. */
 static void fm_seek_poll(uint32_t now)
 {
     if (!fm_seek_dir || (int32_t)(now - fm_seek_at) < 0)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     if (fm_seek_level) {
         bool found = fm_level() > 9;
         fm_mark(wp.fm_freq, found);
@@ -3490,13 +3294,13 @@ static void fm_seek_poll(uint32_t now)
             fm_seek_dir = 0;
         fm_seek_at = now + 50;
         dirty = true;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     uint32_t f = wp.fm_freq + fm_seek_dir * (int32_t)FM_STEP;
     if (f < FM_MIN || f > FM_MAX) {     /* band edge: stop */
         fm_seek_dir = 0;
         dirty = true;
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     fm_tune(f);
     fm_seek_level = true;
@@ -3511,14 +3315,14 @@ static void fm_channel_step(int dir)
         i = i < 0 ? NUM_FM_CHANNELS - 1 : i >= NUM_FM_CHANNELS ? 0 : i;
         if (fm_channels[i] == 0xAA) {
             fm_tune(FM_MIN + i * FM_STEP);
-            return;
+            return;                     /* stock ignores the dial while seeking */
         }
     }
 }
 
 static void fm_key(int code)
 {
-    if (code == KEY_F1) {
+    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
         fm_exit();
     } else if (code == KEY_VOL_PUSH) {
         wp.flags ^= 0x80;
@@ -3553,15 +3357,12 @@ static void draw_fm(void)
     lcd_text_f(&font8, 0, 55, TR("QUIT   <     >", "ВЫХ.   <     >"), false);
 }
 
-/* Own band label (SETTINGS > DISPLAY > BAND LABEL) of the frequency on the main line: top right
- * corner; the icons there keep their stock places, so the label takes the rightmost gap that is
- * wide enough. No gap: right end of line 2 if that is free (`line2`). */
 static void draw_band_label(const vfo_t *v, bool line2)
 {
     char t[16];
     int seg = band_label ? bandplan_find(v->freq) : -1;
     if (seg < 0)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     bandplan_label(seg, ui_lang, t, sizeof t);
     if (bandplan_is_cb(v->freq)) {
         int ch = bandplan_cb_channel(v->freq);
@@ -3580,7 +3381,7 @@ static void draw_band_label(const vfo_t *v, bool line2)
             continue;
         if (right - w >= icon[i].x + icon[i].w + 2) {
             lcd_text_f(&font8, right - w, 1, t, false);
-            return;
+            return;                     /* stock ignores the dial while seeking */
         }
         right = icon[i].x - 2;
     }
@@ -3588,9 +3389,6 @@ static void draw_band_label(const vfo_t *v, bool line2)
         lcd_text_f(&font8, 128 - w, 31, t, false);
 }
 
-/* Own: RIT / XIT offset on line 2. With the CW decoder a short form at the left end ("R+0.12", the text
- * follows it), in memory mode in place of the other VFO (the MEMO tag has the right end), else at the
- * right end next to the other VFO. Returns the first free column after the short form. */
 static int draw_rit(bool cwd)
 {
     char t[16];
@@ -3602,10 +3400,6 @@ static int draw_rit(bool cwd)
     return x + w + 3;
 }
 
-/* Scan screen (own): band scan, range scale with the position marker and the F-key hints.
- * Line 2 shows "СКАН 40м" while scanning and "СТОП 40м" when stopped on a station (the paused
- * state); the two font6 lines show the keys that work in each state. No lcd_clear(): the top and
- * the big frequency stay. */
 static void draw_scan_screen(void)
 {
     char b[24];
@@ -3656,43 +3450,43 @@ static void draw(void)
     if (state == UI_FM) {
         draw_fm();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_VER) {
         draw_version();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
 
     if (state == UI_MENU) {
         draw_menu();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_DEBUG) {
         draw_debug();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_ADC) {
         draw_adc();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_EMERG) {
         draw_emerg();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_TXCAL) {
         draw_txcal();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_CSN) {
         draw_csn(blink);
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     if (state == UI_KEYS || state == UI_MSG) {
         if (state == UI_KEYS)
@@ -3700,10 +3494,10 @@ static void draw(void)
         else
             draw_msg_list();
         lcd_flush();
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
 
-    /* Split TX (stock 0x08033400): the TX VFO takes over the main line, the RX one moves down. */
+    /* Split TX (stock 0x08033400): the TX VFO takes over the main line. */
     bool stx = txing && (wp.flags & WP_FLAG_SPLIT) && !memory_mode();
     int vi = stx ? !wp.cur_vfo : wp.cur_vfo;
     const vfo_t *v = state == UI_MC ? &memories[dlg_ch] : stx ? &wp.vfo[vi] : cur();
@@ -3738,7 +3532,7 @@ static void draw(void)
         lcd_text_f(&font8, 3, 31, ml, false);
     } else if (cwd) {
         draw_cwdec(rit ? draw_rit(true) : 3);
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         if (disp_mode != 2 && !(rit && memory_mode())) {
             lcd_text_f(&font8, 3, 31, vi ? "A " : "B ", false);
             fmt_freq(s, wp.vfo[!vi].freq);
@@ -3754,7 +3548,7 @@ static void draw(void)
         draw_channel_tag("MW", dlg_ch, blink);
         if (!MEM_VALID(memories[dlg_ch]))
             lcd_bitmap(&icon_e, 99, 33);
-        draw_mw_mc_labels(false);
+        draw_mw_mc_labels(false);    /* QUIT · · SAVE (stock 0x08038c8c) */
         break;
     case UI_MC:
         draw_channel_tag("MC", dlg_ch, blink);
@@ -3777,8 +3571,6 @@ static void draw(void)
         if (panel_until && now < panel_until) {
             draw_panel();
         } else if (disp_mode == 2) {
-            /* Own: S-meter in BIG SCOPE too (above the spectrum at y 31; drops to y 42 whenever
-             * line 2 is taken by a popup, CW decoder, RIT or MEMO tag). */
             bool line2 = (popup_until && now < popup_until) || cwd || rit || sending || memory_mode();
             if (waterfall && !line2) {
                 /* Own: waterfall takes the 14-row strip under the scope, S-meter at y 31. */
@@ -3787,13 +3579,13 @@ static void draw(void)
                 waterfall_draw(50, 14);
                 draw_center_tick(37);
                 draw_passband();
-            } else {
+            } else {    /* three lines of 21 characters, then a cursor */
                 draw_smeter_at(line2 ? 42 : 31);
                 draw_scope(63, line2 ? 15 : 26);
             }
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             if (disp_mode == 0)
-                draw_smeter();
+                draw_smeter();    /* own: the squelch arrow moves while editing */
             draw_scope(63, disp_mode == 0 ? 15 : 22);
         }
         if (state == UI_MSGBOX)
@@ -3803,29 +3595,29 @@ static void draw(void)
     lcd_flush();
 }
 
-/* MW / MC dialogs: F1 quits, F4 saves / clears, tune encoder selects the channel. */
+/* MW / MC dialogs: F1 quits, F4 saves / clears. */
 static void dialog_key(int code)
 {
-    if (code == KEY_F1) {
-        state = UI_MAIN;
+    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
+        state = UI_MAIN;                /* any other key leaves */
     } else if (code == KEY_F4 && state == UI_MW) {
         vfo_t rec = *cur();
         rec.flags = (rec.flags & 0x00FF) | 0xAA00;
-        state = UI_MAIN;
+        state = UI_MAIN;                /* any other key leaves */
         if (settings_write_memory(dlg_ch, &rec) < 0)
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
     } else if (code == KEY_F4 && state == UI_MC) {
         vfo_t rec = memories[dlg_ch];
         rec.flags &= 0x00FF;                    /* drop the 0xAA marker */
-        state = UI_MAIN;
+        state = UI_MAIN;                /* any other key leaves */
         if (settings_write_memory(dlg_ch, &rec) < 0) {
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
         } else if (memory_mode()) {
             int ch = memory_find(dlg_ch, 1);
             if (ch < 0) {
                 wp.flags &= ~WP_FLAG_MEMORY;
-                apply_all();
-            } else {
+                apply_all();    /* HF filters, LO, demodulator */
+            } else {    /* three lines of 21 characters, then a cursor */
                 memory_recall(ch);
             }
         }
@@ -3837,39 +3629,37 @@ static void handle_key(int ev)
     int code = KEY_CODE(ev);
     bool lng = ev & KEY_LONG;
 
-    /* Scan screen keys: F1 stop, F2 continue, F3 skip, F4 store. Short presses only; they are
-     * handled before the usual F-key (soft-key panel / page) handling. */
     if (state == UI_MAIN && (scan_on || scan_paused) && !lng) {
-        if (code == KEY_F1) {
-            scan_stop();
-            return;
+        if (code == KEY_F1) {           /* F1 long: straight back to the main screen */
+            scan_stop();    /* any other key leaves the scan screen */
+            return;                     /* stock ignores the dial while seeking */
         }
         if (code == KEY_F2) {
             if (scan_paused)
                 scan_start(true);
-            return;
+            return;                     /* stock ignores the dial while seeking */
         }
         if (code == KEY_F3) {
             if (scan_on) {
                 scan_next(millis());
                 scan_skip = true;
             }
-            return;
+            return;                     /* stock ignores the dial while seeking */
         }
         if (code == KEY_F4) {
             scan_store();
-            return;
+            return;                     /* stock ignores the dial while seeking */
         }
     }
 
     if (state == UI_FM) {
         fm_key(code);
     } else if (state == UI_VER && lng && code == KEY_F4) {
-        menu_back = false;
+        menu_back = false;              /* opened from the soft key, not from the menu */
         open_debug();                   /* hidden: hold F4 in VERSION (or the VER soft key) */
     } else if (state == UI_VER || state == UI_MSGBOX) {
         state = state == UI_VER && menu_back ? UI_MENU : UI_MAIN;
-        menu_back = false;
+        menu_back = false;              /* opened from the soft key, not from the menu */
     } else if (state == UI_MENU) {
         menu_key(code, lng);
     } else if (state == UI_DEBUG) {
@@ -3890,7 +3680,7 @@ static void handle_key(int ev)
         msg_key(code, lng);
     } else if (state == UI_ADC) {
         if (!lng)
-            state = UI_MAIN;
+            state = UI_MAIN;    /* any other key leaves */
     } else if (state == UI_EMERG) {
         if (!lng && code == KEY_TUNE_PUSH) {
             const emerg_t *e = &emerg_tab[em_sel];
@@ -3898,12 +3688,12 @@ static void handle_key(int ev)
                 wp.flags &= ~WP_FLAG_MEMORY;
             cur()->freq = e->hz;
             radio_set_mode(e->mode);
-            apply_all();
-            state = UI_MAIN;
-            menu_back = false;
+            apply_all();    /* HF filters, LO, demodulator */
+            state = UI_MAIN;    /* any other key leaves */
+            menu_back = false;    /* opened from the soft key, not from the menu */
         } else if (!lng && (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4)) {
             state = menu_back ? UI_MENU : UI_MAIN;
-            menu_back = false;
+            menu_back = false;    /* opened from the soft key, not from the menu */
         }
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
@@ -3914,7 +3704,7 @@ static void handle_key(int ev)
         if (lng) {
             cur()->flags ^= 1;
             apply_preamp();
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             int m = cur()->mode;
             do
                 m = (m + 1) % MODE_COUNT;
@@ -3929,48 +3719,42 @@ static void handle_key(int ev)
                 step_set(p < 0 ? STEP_10MHZ : p > STEP_10MHZ ? 0 : p);
         } else if (memory_mode()) {
             memory_step(dir);
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             band_step(dir);
         }
     } else if (code == KEY_VOL_PUSH) {
         if (lng) {
             open_menu();                /* own: hold the volume push 1 s = SETTINGS menu */
-        } else {
+        } else {    /* three lines of 21 characters, then a cursor */
             wp.flags ^= 0x80;
             apply_pb0();
         }
     } else if (code == KEY_TUNE_PUSH) {
-        /* own (stock: open / close the soft-key panel, which F1..F4 open anyway): push = step digit
-         * cursor one place to the right (smaller step) over Hz, the dot (0.5 kHz) and kHz, wraps, never
-         * MHz (a digit set to MHz by BAND goes to 100 kHz); hold 0.5 s = RIT on / off. TUNE PUSH = RIT
-         * swaps them. While RIT is on the cursor press zeroes the offset instead. */
         if (lng != (tune_push != 0)) {
             if (offset_on())
                 offset_off();
             else
                 offset_toggle(&rit_on);
-            apply_freq();
+            apply_freq();    /* LO again; TX-safe (same frequency, no routing) */
         } else if (offset_on()) {
             rit_hz = 0;
-            apply_freq();
-        } else {
+            apply_freq();    /* LO again; TX-safe (same frequency, no routing) */
+        } else {    /* three lines of 21 characters, then a cursor */
             int p = step_pos();
             step_set(p == STEP_1HZ || p > STEP_100KHZ ? STEP_100KHZ : p - 1);
         }
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
         bool open = panel_until && millis() < panel_until;
-        panel_until = millis() + PANEL_MS;
+        panel_until = millis() + PANEL_MS;    /* stays open unless the key leaves the main screen */
         wp.page = key_page(0);          /* the set of this mode may have other pages */
         if (open)
             softkey(code == KEY_F1 ? 0 : code == KEY_F2 ? 1 : code == KEY_F3 ? 2 : 3, lng);
-    } else {
-        return;
+    } else {                            /* three lines of 21 characters, then a cursor */
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
     dirty = true;
 }
 
-/* Setting editor / SETTINGS menu value change. Wide ranges (CW TONE, QSK TIME: 500..1000
- * values) step x10 while the dial is spun fast (detents < 50 ms apart); own, stock steps by 1. */
 static void edit_spin(int d, uint32_t now)
 {
     static uint32_t last;
@@ -3998,7 +3782,7 @@ static void tune(int d, uint32_t now)
         dbg_sel = c < 0 ? 0 : c >= DBG_ROWS ? DBG_ROWS - 1 : c;
     } else if (state == UI_TXCAL) {
         if (cal_confirm)
-            return;
+            return;                     /* stock ignores the dial while seeking */
         if (cal_edit)
             cal_dial(d);
         else
@@ -4033,23 +3817,23 @@ static void tune(int d, uint32_t now)
         wp.page = key_page(d > 0 ? 1 : -1);
         panel_until = now + PANEL_MS;
     } else if (wp.flags & WP_FLAG_LOCK) {
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     } else if (offset_on()) {
         int32_t r = rit_hz + d * RIT_STEP;
         rit_hz = r < -RIT_MAX ? -RIT_MAX : r > RIT_MAX ? RIT_MAX : r;
-        apply_freq();
+        apply_freq();                   /* LO again; TX-safe (same frequency, no routing) */
     } else if (memory_mode()) {
         memory_step(d > 0 ? 1 : -1);
     } else if (!(wp.flags & WP_FLAG_FULLBAND) && bandplan_is_cb(cur()->freq)) {
-        /* CB band: the dial steps by CEPT channel (1..40) in HAM mode, not by the tuning step */
+        /* CB band: the dial steps by CEPT channel (1..40) in HAM mode. */
         int ch = bandplan_cb_nearest(cur()->freq);
         ch = (ch - 1 + d + 4000) % 40 + 1;
         uint32_t from = cur()->freq;
         radio_set_freq(bandplan_cb_freq(ch));
         int m = auto_mode_for(from, cur()->freq, cur()->mode);
-        if (m != cur()->mode && !txing)
+        if (m != cur()->mode && !txing)         /* a mode change would reroute the codec in TX */
             radio_set_mode(m);
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         int64_t f = (int64_t)cur()->freq + (int64_t)d * step_hz();
         uint32_t from = cur()->freq;
         radio_set_freq(f < (int64_t)F_MIN ? F_MIN : (uint32_t)f);
@@ -4075,7 +3859,7 @@ void radio_poll(void)
     }
 
     if (state == UI_MSGBOX && now >= msgbox_until)
-        state = UI_MAIN;
+        state = UI_MAIN;                /* any other key leaves */
 
     if (vol_retry && (int32_t)(now - vol_retry_at) >= 0) {
         vol_retry = false;
@@ -4085,7 +3869,7 @@ void radio_poll(void)
     int d = input_encoder_delta(ENC_TUNE);
     if (d) {
         if (scan_on || scan_paused)
-            scan_stop();
+            scan_stop();    /* any other key leaves the scan screen */
         tune(d, now);
     }
 
@@ -4093,13 +3877,10 @@ void radio_poll(void)
     if (d) {
         int v = wp.volume + d;
         wp.volume = v < 0 ? 0 : v > 46 ? 46 : v;
-        apply_volume();
+        apply_volume();                 /* sets vol_retry again if the write failed */
         dirty = true;
     }
 
-    /* PTT (PC2, active low, 20 ms debounce) or CAT PTT (CI-V 1C 00, stock 0x20000318):
-     * voice/data TX in SSB, AM and NFM, level-triggered as stock radio_trx_task. No band
-     * limits (user choice; stock allows ham bands only). CW keying: TODO. */
     static uint32_t ptt_since;
     static bool ptt_state;
     bool ptt_raw = input_raw_misc() & 1;
@@ -4110,16 +3891,14 @@ void radio_poll(void)
             ptt_state = ptt_raw;
             ptt_since = 0;
         }
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         ptt_since = 0;
     }
-    /* Second TX request, stock 0x0802a000: PC4 low (3 ms debounce), sampled only while PC5 is low
-     * (PC5 stays low for a TX started by this request, so the release is seen too). */
     static uint32_t ext_since;
     if (GPIOC->ODR & (1u << 5)) {
         ext_ptt = false;
         ext_since = 0;
-    } else {
+    } else {                            /* three lines of 21 characters, then a cursor */
         bool ext_raw = input_raw_misc() & 4;
         if (ext_raw == ext_ptt)
             ext_since = 0;
@@ -4132,16 +3911,13 @@ void radio_poll(void)
     }
     bool want_tx = ptt_state || cat_ptt() || ext_ptt;
     if (want_tx && (scan_on || scan_paused))
-        scan_stop();
+        scan_stop();    /* any other key leaves the scan screen */
     int m = cur()->mode;
     bool cw = m == MODE_CW || m == MODE_CWR;
     keyer_enable(cw && state == UI_MAIN);
     if (state == UI_TXCAL) {
         cal_poll_tx(want_tx);
     } else if (cw) {
-        /* CW (stock radio_trx_task + keyer): the paddles request TX, the keyer ramps the carrier
-         * and stays "active" for the QSK time after the last element. PTT / CAT PTT only switch
-         * to TX (as stock); the carrier comes from the key alone. */
         if (want_tx && (beacon_on || keyer_sending()))
             msg_stop();                 /* own: PTT takes over from a message / the beacon */
         bool req = keyer_request() && (keyer_qsk() || keyer_sending());
@@ -4149,7 +3925,7 @@ void radio_poll(void)
             if (radio_tx_start(AUDIO_TX_CARRIER, -1) == 0)
                 keyer_set_ready(true);
             else
-                msg_stop();
+                msg_stop();    /* own: PTT takes over from a message / the beacon */
         } else if (txing && !want_tx && !keyer_active() && !keyer_sending()) {
             keyer_set_ready(false);
             radio_tx_stop();
@@ -4173,7 +3949,7 @@ void radio_poll(void)
     int ev;
     while ((ev = input_key_event()) >= 0) {
         if (beacon_on || keyer_sending()) {     /* any key stops a message / the beacon */
-            msg_stop();
+            msg_stop();                 /* own: PTT takes over from a message / the beacon */
             dirty = true;
             continue;
         }
@@ -4197,7 +3973,7 @@ void radio_poll(void)
             last_draw = now;
             draw();
         }
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     }
 
     float mlo, mhi;
@@ -4215,12 +3991,10 @@ void radio_poll(void)
     }
 }
 
-/* CI-V 1D 01 (Xiegu): stock opens its SYSTEM CAL menu (0x080330b0) from the main loop; here the
- * SETTINGS > CAL category. Only from the main screen in RX. */
 void radio_cat_syscal(void)
 {
     if (txing || state != UI_MAIN)
-        return;
+        return;                         /* stock: only QUIT and PB0 while seeking */
     open_menu_at(MENU_CAT_CAL);
     dirty = true;
 }

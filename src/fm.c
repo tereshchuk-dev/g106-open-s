@@ -1,3 +1,4 @@
+/* Broadcast FM receiver chip on I2C1 @0x60, TEA5767 mode. */
 #include "i2c.h"
 #include "fm.h"
 
@@ -5,10 +6,6 @@
 #define FM_XTAL  32768u
 #define FM_IF    225000u
 
-/* Stock register image 0x20000d18 (5 write bytes):
- *   [0] MUTE | SM | PLL[13:8]   [1] PLL[7:0]
- *   [2] 0x18 = HLSI (high-side LO) | MS (mono)
- *   [3] 0x10 = XTAL (32.768 kHz reference)   [4] 0x00 = PLLREF off, 50 us de-emphasis */
 static uint8_t regs[5] = {0x80, 0x00, 0x18, 0x10, 0x00};
 
 static int write_regs(void)

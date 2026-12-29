@@ -1,5 +1,4 @@
-/* USART1 on PA9 (TX) / PA10 (RX), AF7: the CAT port. Interrupt-driven RX and TX rings, so a
- * reply never blocks the main loop (a CI-V answer at 19200 baud takes several ms). */
+/* USART1 on PA9 (TX) / PA10 (RX): the CAT port. */
 #include "stm32f4.h"
 #include "system.h"
 #include "uart.h"
@@ -74,8 +73,6 @@ void uart_write(const uint8_t *p, unsigned n)
             ;
         tx_buf[tx_head] = *p++;
         tx_head = next;
-        /* The ISR only clears TXEIE, and only with the ring empty: if it does so inside this
-         * read-modify-write, TXEIE comes back set and the ISR just clears it again. */
         USART1->CR1 |= CR1_TXEIE;
     }
 }

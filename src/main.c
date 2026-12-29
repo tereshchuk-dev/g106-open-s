@@ -1,3 +1,4 @@
+/* Main loop. */
 #include "stm32f4.h"
 #include "system.h"
 #include "board.h"
@@ -30,16 +31,11 @@ volatile uint32_t audio_init_blocks;    /* blocks counted in the 20 ms check of 
 
 #define AUDIO_ERR_BLOCKS (-4)
 
-/* Boot audio bring-up as G106 OPEN 1.0.5 (cures the "S9+40 noise after power-on"): every attempt
- * starts from scratch = codec in reset, I2C2 re-initialised, I2S slaves + DMA reset and armed while
- * the codec is still in reset (stock order), codec init + read-back + wait for its ADC / DAC power
- * flags, then the I2S stream must deliver 20..40 blocks of 32 frames in 20 ms (48 kHz = 30). Up to
- * 3 attempts; any failure redoes the whole chain, not only the codec registers. */
 static int audio_bringup(void)
 {
     float pk;
     for (audio_init_tries = 1; audio_init_tries <= 3; audio_init_tries++) {
-        codec_hold_reset();
+        codec_hold_reset();    /* outputs silent */
         audio_stop();
         delay_ms(2);
         i2c_init(I2C_BUS2);
@@ -49,7 +45,7 @@ static int audio_bringup(void)
             uint32_t b0, b1;
             delay_ms(20);                       /* BCLK / WCLK settle */
             audio_stats(&pk, &pk, &b0);
-            delay_ms(20);
+            delay_ms(20);                       /* BCLK / WCLK settle */
             audio_stats(&pk, &pk, &b1);
             audio_init_blocks = b1 - b0;
             if (audio_init_blocks >= 20 && audio_init_blocks <= 40) {
@@ -65,7 +61,7 @@ static int audio_bringup(void)
     return -1;
 }
 
-/* All attempts failed: say so and wait for the power key (held 2 s = off, as in normal use). */
+/* All attempts failed: wait for the power key (held 2 s = off). */
 static void __attribute__((noreturn)) audio_fail_screen(void)
 {
     char t[24];
@@ -103,9 +99,6 @@ int main(void)
     adc_init();
     radio_init();
 
-    /* Power key as stock (TIM2 tick 0x08030414 + 0x08029d6c): the key is usually still held from
-     * power-on, so it is ignored until released; then a press shorter than 2 s toggles the
-     * backlight on release, holding it 2 s powers off while still held. Own: 20 ms debounce. */
     bool armed = false, down = false, last_raw = false;
     uint32_t pressed_at = 0, edge_at = 0;
 

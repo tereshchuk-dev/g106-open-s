@@ -1,3 +1,4 @@
+/* Persistent settings in the stock EEPROM format (see docs/stock_spec.md). */
 #include <string.h>
 #include "stm32f4.h"
 #include "i2c.h"
@@ -26,7 +27,7 @@ static const uint32_t ham[10][2] = {
     {24890000, 24990000}, {28000000, 29700000},
 };
 
-/* Default slot contents (stock 0x08038a94): even = general coverage, odd = ham band. */
+/* Default slot contents (stock 0x08038a94): even = general coverage. */
 static const vfo_t slot_defaults[NUM_BAND_SLOTS] = {
     {0, 7, 1500000}, {1, 0, 1800000}, {0, 7, 3150000}, {1, 0, 3500000}, {0, 7, 4500000},
     {1, 0, 5330500}, {0, 7, 6500000}, {1, 0, 7050000}, {0, 7, 9400000}, {1, 2, 10100000},
@@ -70,8 +71,6 @@ static int ee_read(uint16_t addr, void *dst, unsigned len)
     return 0;
 }
 
-/* 24C64: 32-byte pages; after each page wait for the write cycle by polling for ACK.
- * Returns -1 if a page write was not acknowledged, -2 on write-cycle timeout. */
 static int ee_write_once(uint16_t addr, const void *src, unsigned len)
 {
     const uint8_t *p = src;
@@ -94,7 +93,7 @@ static int ee_write_once(uint16_t addr, const void *src, unsigned len)
     return 0;
 }
 
-/* Retry a failed block write a couple of times (rare NACKs seen right after other I2C1 traffic). */
+/* Retry a failed block write a couple of times. */
 static int ee_write(uint16_t addr, const void *src, unsigned len)
 {
     int rc = 0;
@@ -135,7 +134,7 @@ int settings_save_param2(void)
     return ee_write(0x1000, &param2, sizeof param2);
 }
 
-/* Our own block (outside the stock layout, which leaves 0x1F00.. unused; 0x1F00..0x1F3F since v12). */
+/* Our own block, outside the stock layout. */
 #define EE_OWN      0x1F00
 #define OWN_MAGIC   0x4E504F47u     /* "GOPN": v1, CRC over 2 words */
 #define OWN_MAGIC2  0x32504F47u     /* "GOP2": v2, CRC over 3 words (+ mic EQ) */
@@ -144,33 +143,30 @@ int settings_save_param2(void)
 #define OWN_MAGIC5  0x35504F47u     /* "GOP5": v5, CRC over 5 words (+ filters DATA / AM / NFM) */
 #define OWN_MAGIC6  0x36504F47u     /* "GOP6": v6, CRC over 5 words (+ LCD contrast) */
 #define OWN_MAGIC7  0x37504F47u     /* "GOP7": v7, CRC over 6 words (+ FREQ CAL) */
-#define OWN_MAGIC8  0x38504F47u     /* "GOP8": v8, CRC over 6 words (+ AM MOD in the former pad2) */
-#define OWN_MAGIC9  0x39504F47u     /* "GOP9": v9, CRC over 6 words (+ LOW CUT in the former pad3) */
+#define OWN_MAGIC8  0x38504F47u
+#define OWN_MAGIC9  0x39504F47u
 #define OWN_MAGICA  0x41504F47u     /* "GOPA": v10, CRC over 7 words (+ CW decoder) */
-#define OWN_MAGICB  0x42504F47u     /* "GOPB": v11, CRC over 7 words (+ SSB squelch, squelch on/off in pad4) */
-#define OWN_MAGICC  0x43504F47u     /* "GOPC": v12, 64 bytes (two EEPROM pages), CRC over 15 words
-                                       (+ noise reduction in word 8) */
-#define OWN_MAGICD  0x44504F47u     /* "GOPD": v13, 64 bytes, CRC over 15 words (+ RX EQ in word 9) */
-#define OWN_MAGICE  0x45504F47u     /* "GOPE": v14, 64 bytes, CRC over 15 words (+ UI language in word 9) */
-#define OWN_MAGICF  0x46504F47u     /* "GOPF": v15, 64 bytes, CRC over 15 words (+ AM TX type in word 10) */
-#define OWN_MAGICG  0x47504F47u     /* "GOPG": v16, 64 bytes, CRC over 15 words (+ NFM deviation in word 10) */
-#define OWN_MAGICH  0x48504F47u     /* "GOPH": v17, 64 bytes, CRC over 15 words (+ band label, AUTO MODE in word 10) */
-#define OWN_MAGICI  0x49504F47u     /* "GOPI": v18, 64 bytes, CRC over 15 words (+ 0.5 kHz step in word 11) */
-#define OWN_MAGICJ  0x4A504F47u     /* "GOPJ": v19, 64 bytes, CRC over 15 words (+ CESSB in word 11) */
-#define OWN_MAGICK  0x4B504F47u     /* "GOPK": v20, 64 bytes, CRC over 15 words (+ BAND PUSH, TUNE PUSH in word 11) */
-#define OWN_MAGICL  0x4C504F47u     /* "GOPL": v21, 64 bytes, CRC over 15 words (+ band plan region in word 12) */
-#define OWN_MAGICM  0x4D504F47u     /* "GOPM": v22, 64 bytes, CRC over 15 words (+ beacon in word 12) */
-#define OWN_MAGICO  0x4F504F47u     /* "GOPO": v23, 64 bytes, CRC over 15 words (+ S-METER CAL in word 13); "GOPN" = v1 */
-#define OWN_MAGICP  0x50504F47u     /* "GOPP": v24, 64 bytes, CRC over 15 words (+ WATERFALL in the former pad23) */
-#define OWN_MAGICQ  0x51504F47u     /* "GOPQ": v25, 64 bytes, CRC over 15 words (+ NOTCH, NB, NOTCH_HZ in the former pad24/rsv) */
-#define OWN_MAGICR  0x52504F47u     /* "GOPR": v26, 80 bytes, CRC over 19 words (word 19 = crc2):
-                                       + scan dwell / hold / level / channel mask */
-#define OWN_MAGICS  0x53504F47u     /* "GOPS": v27, 88 bytes, CRC over 21 words (word 21 = crc3):
-                                       + band scan range (scan_band, pad28, crc3) */
+#define OWN_MAGICB  0x42504F47u
+#define OWN_MAGICC  0x43504F47u
+#define OWN_MAGICD  0x44504F47u
+#define OWN_MAGICE  0x45504F47u
+#define OWN_MAGICF  0x46504F47u
+#define OWN_MAGICG  0x47504F47u
+#define OWN_MAGICH  0x48504F47u
+#define OWN_MAGICI  0x49504F47u
+#define OWN_MAGICJ  0x4A504F47u
+#define OWN_MAGICK  0x4B504F47u
+#define OWN_MAGICL  0x4C504F47u
+#define OWN_MAGICM  0x4D504F47u
+#define OWN_MAGICO  0x4F504F47u
+#define OWN_MAGICP  0x50504F47u
+#define OWN_MAGICQ  0x51504F47u
+#define OWN_MAGICR  0x52504F47u
+#define OWN_MAGICS  0x53504F47u
 typedef struct {
     uint32_t magic;
-    uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
-    uint8_t ssb_filter_hi;      /* FILT SSB, 100 Hz units (v1..v4: one filter for all modes, 18..60) */
+    uint8_t preamp;
+    uint8_t ssb_filter_hi;
     uint8_t page;               /* soft-key page incl. our pages (stock only knows 0..4) */
     uint8_t scope_zoom;         /* scope zoom x10, 10..30 */
     uint8_t mic_eq[3];          /* v2: mic EQ low / mid / high, dB + 12 (0..24) */
@@ -180,9 +176,9 @@ typedef struct {
     uint8_t nfm_sql;            /* v4: NFM squelch 0..30 (S-meter threshold, 2 dB steps) */
     uint8_t contrast;           /* v6: LCD contrast 0..20, 10 = stock (v1..v5: pad, 0) */
     uint8_t filt[3];            /* v5: FILT DATA / AM / NFM */
-    uint8_t am_drive;             /* v8: AM TX carrier level 1..20 (was the AM depth 0..100 %; v1..v7: pad) */
+    uint8_t am_drive;
     int16_t freq_cal;           /* v7: reference crystal error, 0.01 ppm */
-    uint16_t low_cut;           /* v9: LOW CUT 50..400 Hz (v1..v8: pad, 0; may hold 10..49 from older builds) */
+    uint16_t low_cut;
     uint8_t cw_dec;             /* v10: CW decoder 0 off / 1 on */
     uint8_t cw_dec_level;       /* v10: 0 = AUTO, 1..20 dB over the noise floor */
     uint8_t ssb_sql;            /* v11: SSB squelch 0..30 (v1..v10: pad, 0) */
@@ -198,15 +194,15 @@ typedef struct {
     uint8_t nfm_dev;            /* v16: NFM deviation, see nfm_dev_code */
     uint8_t band_label;         /* v17: band label 0 off / 1 on (v12..v16: pad, 0) */
     uint8_t auto_mode;          /* v17: mode by band plan segment 0 off / 1 on */
-    uint8_t step_dot;           /* v18: 0.5 kHz tuning step, bit 0..2 = SSB / CW / AM+NFM (v12..v17: 0) */
-    uint8_t cessb;              /* v19: controlled envelope SSB 0 off / 1.. = 0, 1.. dB (v12..v18: 0) */
-    uint8_t band_push;          /* v20: BAND-/BAND+ short press 0 band / 1 step cursor (v12..v19: 0) */
-    uint8_t tune_push;          /* v20: TUNE short press 0 step cursor / 1 RIT (v12..v19: 0) */
+    uint8_t step_dot;
+    uint8_t cessb;
+    uint8_t band_push;
+    uint8_t tune_push;
     uint8_t band_region;        /* v21: band plan region 0..2 = 1..3 (v12..v20: 0) */
     uint8_t beacon_msg;         /* v22: beacon message 0..5 */
     uint16_t beacon_pause;      /* v22: beacon pause, s */
     int16_t smeter_cal;         /* v23: S-meter correction, dB (v12..v22: 0) */
-    uint8_t waterfall;          /* v24: waterfall in BIG SCOPE 0 off / 1 on (v12..v23: pad, 0) */
+    uint8_t waterfall;
     uint8_t notch;              /* v25: bit7 on, bits 0..6 Q */
     uint8_t nb;                 /* v25: bit7 on, bits 0..6 level */
     uint8_t pad25;
@@ -230,43 +226,43 @@ _Static_assert(__builtin_offsetof(own_block_t, crc3) == 84, "v27 crc3 word 21");
 
 /* Own settings: defaults in own_defaults() (boot and factory reset). */
 uint8_t filt_hi[FILT_COUNT];
-uint8_t scope_zoom;
-uint8_t mic_eq[3];
-uint8_t rx_eq[3];
+uint8_t scope_zoom;    /* scope zoom x10, 10..30 */
+uint8_t mic_eq[3];    /* v2: mic EQ low / mid / high, dB + 12 (0..24) */
+uint8_t rx_eq[3];    /* v13: RX EQ low / mid / high, dB + 12 (0..24) */
 uint8_t comp_level;
-uint8_t mic_gain;
+uint8_t mic_gain;    /* v3: MICPGA 0..60 (0.5 dB); param2 holds min(this, 30) */
 uint8_t agc_mode;
-uint8_t nfm_sql;
-uint8_t ssb_sql;
-uint8_t sql_on;
+uint8_t nfm_sql;    /* v4: NFM squelch 0..30 (S-meter threshold, 2 dB steps) */
+uint8_t ssb_sql;    /* v11: SSB squelch 0..30 (v1..v10: pad, 0) */
+uint8_t sql_on;    /* v11: squelch master switch (v1..v10: pad; on) */
 uint8_t lcd_contrast_lvl;
 uint8_t am_drive;
-int16_t freq_cal;
-int16_t smeter_cal;
+int16_t freq_cal;    /* v7: reference crystal error, 0.01 ppm */
+int16_t smeter_cal;    /* v23: S-meter correction, dB (v12..v22: 0) */
 int16_t low_cut_hz;
-uint8_t cw_dec;
-uint8_t cw_dec_level;
-uint8_t nr_on;
-uint8_t nr_level;
+uint8_t cw_dec;    /* v10: CW decoder 0 off / 1 on */
+uint8_t cw_dec_level;    /* v10: 0 = AUTO, 1..20 dB over the noise floor */
+uint8_t nr_on;    /* v12: noise reduction 0 off / 1 on */
+uint8_t nr_level;    /* v12: 1..NR_LEVEL_MAX */
 uint8_t ui_lang;
 uint8_t am_tx_type;
-uint8_t nfm_dev;
-uint8_t band_label;
-uint8_t auto_mode;
+uint8_t nfm_dev;    /* v16: NFM deviation, see nfm_dev_code */
+uint8_t band_label;    /* v17: band label 0 off / 1 on (v12..v16: pad, 0) */
+uint8_t auto_mode;    /* v17: mode by band plan segment 0 off / 1 on */
 uint8_t step_dot;
 uint8_t cessb_level;
 uint8_t band_push;
 uint8_t tune_push;
-uint8_t band_region;
-uint8_t beacon_msg;
+uint8_t band_region;    /* v21: band plan region 0..2 = 1..3 (v12..v20: 0) */
+uint8_t beacon_msg;    /* v22: beacon message 0..5 */
 int16_t beacon_pause;
 uint8_t waterfall;
 uint8_t notch_on, notch_q, nb_on, nb_level;
 int16_t notch_hz;
-uint16_t scan_dwell_ms;
+uint16_t scan_dwell_ms;    /* v26: 200..2000 ms */
 uint8_t scan_hold_s, scan_level;
-uint8_t scan_mask[7];
-uint8_t scan_band;
+uint8_t scan_mask[7];    /* v26: 50 bits, 1 = channel in scan */
+uint8_t scan_band;    /* v27: band scan range, index into bandscan_* (bandplan.h) */
 
 /* Memory scan channel mask: 1 = the channel takes part in the scan. */
 bool scan_ch_allowed(int ch)
@@ -274,13 +270,13 @@ bool scan_ch_allowed(int ch)
     return ch >= 0 && ch < NUM_MEMORIES && ((scan_mask[ch >> 3] >> (ch & 7)) & 1);
 }
 
-/* Soft-key sets, own EEPROM block at 0x1E00: magic, function numbers, CRC over 19 words. */
+/* Soft-key sets, own EEPROM block at 0x1E00: magic, function numbers. */
 #define EE_KEYS    0x1E00
 #define KEYS_MAGIC 0x3159454Bu     /* "KEY1" */
 typedef struct {
     uint32_t magic;
     uint8_t fn[KEYSET_COUNT][KEY_SLOTS];
-    uint32_t crc;
+    uint32_t crc;               /* v12+: word 15 */
 } keys_block_t;
 _Static_assert(sizeof(keys_block_t) == 80, "soft-key block layout");
 
@@ -322,8 +318,6 @@ static void load_keys(void)
     for (int s = 0; s < KEYSET_COUNT; s++)
         for (int k = 0; k < KEY_SLOTS; k++)
             soft_keys[s][k] = b.fn[s][k] < FN_COUNT ? b.fn[s][k] : FN_NONE;
-    /* Migration: old blocks had page 6 (slots 20..23) empty in all sets.
-       Give it the default FN_EMERG so АВАРИИ shows up without a reset. */
     bool page6_empty = true;
     for (int s = 0; s < KEYSET_COUNT; s++)
         for (int k = 20; k < KEY_SLOTS; k++)
@@ -413,7 +407,7 @@ static void own_defaults(void)
     scan_band = 3;                              /* 40 m */
 }
 
-/* Stored code of each NFM_DEV_*: 0 / 1 were 2.5 / 5 kHz before the steps between them came. */
+/* Stored code of each NFM_DEV_*. */
 static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
@@ -443,7 +437,7 @@ int settings_save_own(void)
 
 int settings_save_workparams(void)
 {
-    /* Stock indexes its 5-entry soft-key table with this; never store our page 6 there. */
+    /* Stock indexes its 5-entry soft-key table with this. */
     workparams_t w = wp;
     if (w.page > 4)
         w.page = 4;
@@ -497,8 +491,6 @@ static void workparams_defaults(void)
     wp.digit[2] = 4;
 }
 
-/* Stock settings defaults (boot 0x0803458c / factory reset): the CW / scope fields only, the TX
- * IQ calibration (+0x10..) is left alone as stock does on FACTORY RESET. */
 static void stock_settings_defaults(void)
 {
     stock_settings.cw_tone = 800;
@@ -575,7 +567,7 @@ int settings_load(void)
     CLAMP(stock_settings.key_speed, 5, 50);
     CLAMP(stock_settings.key_mode, 0, 2);
     CLAMP(stock_settings.iambic, 0, 1);
-    /* TX calibration: a valid CRC with foreign values (other firmware / fork) must not reach the DSP. */
+    /* TX calibration. */
     CLAMP(stock_settings.tx_dc_i, -CAL_DC_MAX, CAL_DC_MAX);
     CLAMP(stock_settings.tx_dc_q, -CAL_DC_MAX, CAL_DC_MAX);
     for (int b = 0; b < 10; b++)
@@ -590,7 +582,7 @@ int settings_load(void)
     CLAMP(wp.dsp_opt, 0, 2);
     mic_gain = param2.mic_gain;
 
-    /* Own block at 0x1F00 (filters, zoom, EQ, NR, ...). Preamp stays per VFO / band as stock. */
+    /* Own block at 0x1F00. */
     own_block_t own;
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
@@ -629,7 +621,7 @@ int settings_load(void)
             comp_level = own.comp <= 10 ? own.comp : 0;
         }
         if (v3) {
-            /* Gain above stock's 30 only if stock left MIC GAIN at 30 (else stock changed it). */
+            /* Gain above stock's 30 only if stock left MIC GAIN at 30. */
             if (own.mic_gain > 30 && own.mic_gain <= 60 && param2.mic_gain == 30)
                 mic_gain = own.mic_gain;
             agc_mode = own.agc <= AGC_HARD ? own.agc : AGC_HARD;
@@ -694,8 +686,6 @@ int settings_load(void)
             beacon_msg = own.beacon_msg < MSG_COUNT ? own.beacon_msg : 0;
             beacon_pause = own.beacon_pause >= BEACON_PAUSE_MIN && own.beacon_pause <= BEACON_PAUSE_MAX ? own.beacon_pause : 30;
         }
-        /* The S-meter shows the power in the whole passband since v23: receiver noise reads ~14 dB
-         * (NFM) / ~9 dB (SSB) higher than the strongest bin did. Move older thresholds along. */
         if (v4 && !v23 && nfm_sql)
             nfm_sql = nfm_sql + 7 > 30 ? 30 : nfm_sql + 7;
         if (v11 && !v23 && ssb_sql)
@@ -738,10 +728,6 @@ int settings_load(void)
     return ok ? 0 : -1;
 }
 
-/* Stock FACTORY RESET (boot 0x0803458c, MODE held at power-on): work params, param2, band slots,
- * call sign and the CW / scope settings back to defaults; memories, FM channels and the TX IQ
- * calibration stay (own: the CW messages too). Own: the own block and the soft keys too, except FREQ CAL, S-METER CAL and the UI language.
- * Call after settings_load(). Returns <0 if a block could not be written. */
 int settings_factory_reset(void)
 {
     workparams_defaults();
@@ -774,7 +760,7 @@ int settings_factory_reset(void)
     return rc;
 }
 
-/* Stock CSN save (0x0803186c): the whole 0x12-byte record at 0x0500; empty = {0, 0}. */
+/* Stock CSN save (0x0803186c): the whole 0x12-byte record at 0x0500. */
 int settings_write_callsign(const char *s)
 {
     uint8_t rec[0x12] = {0};

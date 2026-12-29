@@ -1,3 +1,4 @@
+/* 5x7 ASCII font. */
 #ifndef FONT5X7_H
 #define FONT5X7_H
 

@@ -1,22 +1,4 @@
-/* Own receive noise reduction, see nr.h.
- *
- * Short-time spectral noise reduction (Wiener filter) at 16 kHz:
- *  - frames of 256 samples (16 ms, 62.5 Hz bins), hop 128, sqrt-Hann analysis and synthesis
- *    windows: with all gains 1 the output is the input delayed by NR_DELAY samples (exactly, up
- *    to rounding). Real FFT = 128-point complex radix-2 FFT + split.
- *  - Noise power per bin: MMSE estimator driven by a speech presence probability (Gerkmann &
- *    Hendriks 2012). No voice activity detector and no minimum search: falling noise is followed
- *    within ~100 ms, rising noise within ~1 s (+10 dB) .. 2 s (+20 dB); a steady tone held for
- *    several seconds slowly becomes "noise" (stagnation guard).
- *  - Gain: Wiener gain xi / (1 + xi) on the decision-directed a priori SNR xi (Ephraim & Malah),
- *    the standard remedy against "musical noise" (isolated tones that pop up in the residual
- *    noise of a plain spectral subtraction), limited to a floor: the residual noise stays as
- *    attenuated natural noise instead of gurgling. The NR level sets the floor (-6 .. -24 dB)
- *    and a slight noise over-estimation.
- * Cost on the Cortex-M4 (estimated from the instruction mix of this code run under qemu, see
- * tools/nr_test.c): ~95k cycles per frame = ~750 cycles per 16 kHz sample = ~7 % of the CPU.
- * The frame is worked off in 10 slots during the following hop (one more hop of delay, 24 ms in
- * total), at most ~11k cycles in one DSP interrupt (~10 % of its period) instead of one burst. */
+/* Receive noise reduction: spectral (Wiener filter) at 16 kHz. */
 #include <math.h>
 #include <string.h>
 #include "nr.h"
@@ -86,7 +68,7 @@ void nr_reset(nr_t *s)
         nr_set_level(s, 5);
 }
 
-/* Level 1..10: gain floor -6 .. -24 dB (2 dB per step), noise over-estimation 0 .. +2.5 dB. */
+/* Level 1..10: gain floor -6 .. -24 dB (2 dB per step). */
 void nr_set_level(nr_t *s, int level)
 {
     static const float gmin_tab[NR_LEVEL_MAX] = {
@@ -125,9 +107,6 @@ static void bitrev(float *z)
     }
 }
 
-/* Radix-2 stages of the forward complex FFT (M points, interleaved re/im, after bitrev()):
- * butterfly spans len = 2^first .. 2^last. Operands are loaded before anything is stored, else
- * the compiler reloads them after every store (u and v may alias as far as it knows). */
 static void cfft_stages(float *z, int first, int last)
 {
     for (int lg = first; lg <= last; lg++) {
@@ -145,8 +124,6 @@ static void cfft_stages(float *z, int first, int last)
     }
 }
 
-/* Real FFT split after the complex FFT of z[n] = x[2n] + j x[2n+1]. Packed result in place:
- * b[0] = X[0], b[1] = X[M], b[2k], b[2k+1] = X[k]. */
 static void rfft_split(float *b)
 {
     float z0r = b[0], z0i = b[1];
@@ -155,7 +132,7 @@ static void rfft_split(float *b)
     for (int k = 1; k <= M / 2; k++) {
         float *a = &b[2 * k], *c = &b[2 * (M - k)];
         float ar = a[0], ai = a[1], cr = c[0], ci = c[1];
-        float er = 0.5f * (ar + cr), ei = 0.5f * (ai - ci);         /* E = (Z[k] + Z*[M-k]) / 2 */
+        float er = 0.5f * (ar + cr), ei = 0.5f * (ai - ci);         /* E = (X[k] + X*[M-k]) / 2 */
         float or_ = 0.5f * (ai + ci), oi = -0.5f * (ar - cr);       /* O = (Z[k] - Z*[M-k]) / 2j */
         float wc = tw[k][0], ws = tw[k][1];
         float tr = or_ * wc + oi * ws, ti = oi * wc - or_ * ws;       /* T = W^k O */
@@ -164,9 +141,6 @@ static void rfft_split(float *b)
     }
 }
 
-/* First half of the inverse real FFT: from the packed spectrum to the conjugate of
- * Z[k] = E[k] + j O[k]; the forward complex FFT of that is M x the conjugated z[n]
- * (x[2n] = re / M, x[2n+1] = -im / M, folded into the synthesis). */
 static void irfft_split(float *b)
 {
     float x0 = b[0], xm = b[1];
@@ -184,7 +158,7 @@ static void irfft_split(float *b)
     }
 }
 
-/* Gains for bins k0..k1-1 (noise estimate, a priori SNR, Wiener gain), applied in place. */
+/* Gains for bins k0..k1-1 (noise estimate, a priori SNR, Wiener gain). */
 static void gains(nr_t *s, int k0, int k1)
 {
     float *b = s->buf;
@@ -210,8 +184,6 @@ static void gains(nr_t *s, int k0, int k1)
             }
             if (!(n >= N_FLOOR))
                 n = N_FLOOR;
-            /* the noise estimate of the previous frame drives the speech presence and this
-             * frame's gain (8 ms behind); then it is updated */
             float rn = 1.0f / n, post = p * rn;
             if (!warm) {
                 float ph1 = 1.0f / (1.0f + SPP_K * exp2_neg(-post * SPP_E));
@@ -245,9 +217,6 @@ static bool state_ok(nr_t *s)
     return isfinite(check);
 }
 
-/* One frame of work, spread over the hop after it was taken: slot n runs at sample n x
- * NR_SLOT_GAP of the hop, so a DSP interrupt (~11 samples at 16 kHz) never runs two of them.
- * Costs on the Cortex-M4 are in the comments (estimated, see tools/nr_test.c). */
 static void slot(nr_t *s, int n)
 {
     float *b = s->buf;

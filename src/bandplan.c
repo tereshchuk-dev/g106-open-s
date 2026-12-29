@@ -1,15 +1,4 @@
-/* Band edges: the SDR++ band plans (GPL-3, root/res/bandplans): russia.json (Raov), gaps filled
- * from united-kingdom.json (John Donkersley: 60 m, 41 m, marine, aeronautical, ...). CW / digital /
- * voice parts of the ham bands: the same file, refined with the IARU Region 1 HF band plan
- * (16 Oct 2020). Deviations:
- *  - the 2 kHz beacon slots inside digital segments (14.100, 18.110, 24.930 MHz) are not separate
- *    (the mode would flip twice while tuning through them);
- *  - FT8 dial frequencies outside the digital segments (5357, 7074 kHz) are 3 kHz U-D segments.
- * Digital = U-D on every band (FT8 / PSK convention).
- * Regions 2 and 3 (`band_region`) have their own 160 / 80 / 60 / 40 m, 41 / 75 m and MW rows: IARU
- * Region 2 band plan (September 2020), Region 3 document R3-004 (3 September 2019), broadcast edges
- * from SDR++ usa.json / australia.json. Where those plans allow phone together with narrow modes the
- * row is phone, with a 3 kHz U-D segment at the FT8 frequency. */
+/* Band edges from the SDR++ band plans. */
 #include <stdio.h>
 #include "bandplan.h"
 #include "settings.h"
@@ -163,9 +152,6 @@ void bandplan_label(int seg, int lang, char *t, size_t n)
         snprintf(t, n, fmt[plan[seg].kind][ru], plan[seg].metres);
 }
 
-/* CB band: the 40 CEPT channels (26.965 .. 27.405 MHz, 10 kHz raster with the 20 kHz gaps between
- * channel pairs 3/4, 7/8, 11/12, 15/16, 19/20, 23/24, 27/28, 31/32, 35/36); numbering as in the CEPT
- * standard: 23 = 27.255, 24 = 27.235, 25 = 27.245. */
 static const uint32_t cb_freq[40] = {
     26965000, 26975000, 26985000, 27005000, 27015000, 27025000, 27035000, 27055000,
     27065000, 27075000, 27085000, 27105000, 27115000, 27125000, 27135000, 27155000,
@@ -193,10 +179,8 @@ int bandplan_cb_channel(uint32_t hz)
     return 0;
 }
 
-/* Band scan ranges (Hz): the ham bands 160..10 m (IARU Region 1 edges, as in the plan above) and
- * CB (26.965 .. 27.405 MHz, the CEPT channels and the gaps between them). Order = the menu order. */
 static const struct {
-    uint32_t lo, hi;
+    uint32_t lo, hi;        /* 100 Hz units, lo <= f < hi */
     const char *name[LANG_COUNT];
 } bandscan[] = {
     {1800000, 2000000, {"160m", "160м"}},

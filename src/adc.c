@@ -1,5 +1,4 @@
-/* ADC1: PA3 (ch3) + internal channels (Vrefint 17, temp 16, VBAT 18).
- * Values are read on demand from radio_poll and shown on the SYSTEM > ADC screen. */
+/* ADC1: PA3 (ch3) + Vrefint (17), temp (16), VBAT (18). */
 #include <stdint.h>
 #include "stm32f4.h"
 #include "adc.h"

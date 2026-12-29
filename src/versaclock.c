@@ -1,3 +1,4 @@
+/* VersaClock 5/6 on I2C1 @0x6A. */
 #include "i2c.h"
 #include "system.h"
 #include "versaclock.h"
@@ -7,8 +8,6 @@
 #define VC_FB_INT  111u                         /* VCO = 2886 MHz */
 #define VC_VCO_HZ  (VC_XTAL_HZ * VC_FB_INT)
 
-/* Own FREQ CAL: crystal error in 0.01 ppm (positive = the crystal runs fast). The VCO is an
- * integer multiple of the crystal, so the output dividers are computed from the real VCO. */
 static double vco_hz = VC_VCO_HZ;
 
 void vc_set_ref_cal(int cppm)
@@ -16,8 +15,6 @@ void vc_set_ref_cal(int cppm)
     vco_hz = (double)VC_VCO_HZ * (1.0 + cppm * 1e-8);
 }
 
-/* Register image written by stock at power-up (flash 0x08039894): reg address 0, then
- * registers 0x00..0x69. Kept verbatim. */
 static const uint8_t vc_image[0x6B] = {
     0x00,
     0x01, 0x03, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFD, 0xC0, 0x00, 0xB6, 0xB4, 0x92,
@@ -54,7 +51,7 @@ volatile uint32_t vc_init_tries;            /* init attempts of the last vc_init
 volatile uint32_t vc_verify_fail;           /* register read-back mismatches (init + set_output) */
 volatile uint32_t vc_bad_reg;               /* last mismatch: reg << 16 | wrote << 8 | read */
 
-/* OUT1 register shadow: what vc_set_output last asked for (0x22..0x2E), checked by the init read-back. */
+/* OUT1 register shadow: what vc_set_output last asked for (0x22..0x2E). */
 static uint8_t out1[13];
 
 /* Read back regs [r, r + n) and compare with exp; 0 = equal. */
@@ -87,8 +84,6 @@ static int init_once(void)
         return -1;
     if (resync() < 0)
         return -1;
-    /* Stock writes and hopes; we read the whole map back (all of 0x00..0x69 reads as written, checked
-     * on the G90 body with the same chip and image), with the feedback and OUT1 dividers we set on top. */
     uint8_t exp[0x6A];
     for (unsigned i = 0; i < sizeof exp; i++)
         exp[i] = vc_image[i + 1];
@@ -115,11 +110,6 @@ int vc_read(uint8_t reg, uint8_t *buf, unsigned n)
     return i2c_write_read(I2C_BUS1, VC_ADDR, &reg, 1, buf, n);
 }
 
-/* f_out = f_vco / (2 * (int + frac / 2^24)); field packing identical to stock (0x080312a0; G90 stock 0x0800ac94).
- * Stock writes the integer part (0x2D, 0x2E) and the fraction (0x22..0x25) in two transactions and never reads
- * them back; between the two the divider is new int + old frac (~5 % off when the integer changes, e.g. at
- * 18.0375 MHz RF: 20 -> 19). Ours: one burst 0x22..0x2E (spread-spectrum regs 0x26..0x2C rewritten with their
- * image values), read back, rewritten up to 3 times on a mismatch. */
 int vc_set_output(int ch, uint32_t freq_hz)
 {
     if (ch < 1 || ch > 4 || !freq_hz)

@@ -1,12 +1,4 @@
-/* Controlled Envelope SSB, see cessb.h. Per 16 kHz sample:
- *   shift the channel centre to 0 Hz -> clip the envelope to 1 (phase kept) -> low-pass ->
- *   overshoot control -> low-pass -> shift back.
- * The real low-pass around the shifted centre is a one-sided band-pass for the analytic signal:
- * it removes the clipping products next to the channel, on the opposite sideband and at the
- * carrier. Filtering brings overshoots back (the products it removes were holding the envelope
- * down), so the second stage divides by 1 + 1.95 (peak - 1), more than needed, peak = the largest
- * envelope of 3 neighbouring samples: what the second filter then restores ends up near 1. Gain
- * and window as in WDSP osctrl.c (0.3 / bandwidth, at least 3 samples = 3 for all our widths). */
+/* Controlled envelope SSB (CESSB), see cessb.h. */
 #include <math.h>
 #include <string.h>
 #include "cessb.h"

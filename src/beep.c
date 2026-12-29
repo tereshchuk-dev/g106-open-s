@@ -1,3 +1,4 @@
+/* Beeper on PB5. */
 #include "stm32f4.h"
 #include "system.h"
 #include "beep.h"
@@ -40,7 +41,7 @@ void beep_init(void)
 void beep(uint32_t freq_hz, uint32_t ms)
 {
     if (!freq_hz || !ms) {
-        TIM1_BDTR = 0;
+        TIM1_BDTR = 0;    /* MOE off = silent */
         remaining_ms = 0;
         return;
     }
@@ -54,5 +55,5 @@ void beep(uint32_t freq_hz, uint32_t ms)
 void beep_tick_1ms(void)
 {
     if (remaining_ms && --remaining_ms == 0)
-        TIM1_BDTR = 0;
+        TIM1_BDTR = 0;    /* MOE off = silent */
 }

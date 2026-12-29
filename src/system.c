@@ -1,6 +1,4 @@
-/* Clock setup, identical to stock V1.4b01:
- * HSI 16 MHz -> PLL M=8 N=168 P=2 Q=4 -> SYSCLK 168 MHz,
- * AHB /1 = 168 MHz, APB1 /4 = 42 MHz, APB2 /2 = 84 MHz, FLASH 5 WS + caches. */
+/* Clock setup: SYSCLK 168 MHz. */
 #include "stm32f4.h"
 #include "system.h"
 

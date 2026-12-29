@@ -1,3 +1,4 @@
+/* I2S2 full-duplex audio (codec = clock master, MCU = slave), 48 kHz. */
 #include <math.h>
 #include <stdbool.h>
 #include <string.h>
@@ -72,7 +73,6 @@ static inline void spec_push(float i, float q)
     }
 }
 
-
 /* ---- TX test output ---- */
 static volatile float tx_power = 0.2f;
 static volatile float tx_dc_i, tx_dc_q;         /* FS units */
@@ -93,7 +93,7 @@ void audio_set_tx(float power, int32_t dc_i, int32_t dc_q)
     tx_dc_q = (float)dc_q * 256.0f / 2147483648.0f;
 }
 
-/* TX I/Q balance: I x tx_iq_g, Q x tx_iq_k + I x tx_iq_s (applied before the DC offsets). */
+/* TX I/Q balance: I x tx_iq_g. */
 static volatile float tx_iq_g = 1.0f, tx_iq_s, tx_iq_k = 1.0f;
 
 void audio_set_tx_iq(int amp, int phase)
@@ -104,7 +104,7 @@ void audio_set_tx_iq(int amp, int phase)
         s = sinf(ph);
         k = 1.0f / cosf(ph);
     }
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     tx_iq_g = g;
     tx_iq_s = s;
     tx_iq_k = k;
@@ -127,8 +127,7 @@ float audio_tx_level(void)
     return tx_ramp;
 }
 
-/* One TX output sample (I to the left channel, Q to the right, as stock). Carrier amplitude as
- * stock CW: I = Q = 0.09 * 0.5 at full ramp, times the power factor. */
+/* One TX output sample (I = left, Q = right, as stock). */
 static void tx_sample(audio_mode_t m, float *oi, float *oq)
 {
     tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;          /* 10 ms */
@@ -150,12 +149,7 @@ static void tx_sample(audio_mode_t m, float *oi, float *oq)
     tx_out(i, q, oi, oq);
 }
 
-/* ===================== multirate RX chain =====================
- * 48 kHz: DC block + adaptive I/Q balance -> decimate by 3 (66-tap FIR, 8 kHz)
- * 16 kHz: demodulation (phasing SSB with a 191-tap Hilbert, CW band-pass, AM envelope),
- *         191-tap audio band-pass (variable high cut), AGC
- * 48 kHz: interpolate by 3 (same FIR, polyphase) -> codec
- * 16 kHz keeps up to ~6 kHz of audio bandwidth (stock runs its SSB path at 12 kHz). */
+/* Multirate RX chain: 48 kHz front end -> decimate by 3 -> 16 kHz demod/AGC -> interpolate by 3. */
 #define DEC      3
 #define FS2      (AUDIO_FS / DEC)
 #define NDEC     66
@@ -198,8 +192,7 @@ static float fm_pi, fm_pq, fm_de;
 static volatile bool sql_open = true;           /* squelch gate (NFM, SSB), set by radio.c (S-meter) */
 static float sql_gain = 1.0f;                   /* gate with a 5 ms ramp (16 kHz samples) */
 static float fm_phase, fm_pre_x, fm_pre_y;
-/* NFM TX pre-emphasis (x6200_bb_fw sdr_nbfm.c style): zero 300 Hz, pole 4 kHz, bilinear at 16 kHz,
- * 0 dB at 1 kHz; y = b0 x + b1 x1 - a1 y1. */
+/* NFM TX pre-emphasis: zero 300 Hz, pole 4 kHz, 0 dB at 1 kHz. */
 static float pre_b0, pre_b1, pre_a1;
 
 /* Windowed-sinc low-pass, cut-off fc (fraction of fs), unity DC gain. */
@@ -224,7 +217,7 @@ static void dsp_init(void)
     for (int k = 0; k <= SIN_N; k++)
         sin_tab[k] = sinf(2 * PI_F * k / SIN_N);
     emph_p = expf(-2 * PI_F * 300.0f / FS2);
-    {   /* |1 - p e^-jw| / (1 - p) at 1 kHz: pre-emphasis gain, de-emphasis 1 / that */
+    {
         float w = 2 * PI_F * 1000.0f / FS2, re = 1 - emph_p * cosf(w), im = emph_p * sinf(w);
         emph_norm = sqrtf(re * re + im * im) / (1 - emph_p);
     }
@@ -256,9 +249,6 @@ static void dsp_init(void)
 
 static void nfm_lp_set(float hi_hz);
 
-/* Band-pass lo..hi Hz at 16 kHz, unity gain at the centre. Computed outside the ISR into the
- * inactive buffer, then swapped. Also sets the NFM TX low-pass to hi. */
-
 void audio_set_rx_filter(float lo_hz, float hi_hz)
 {
     float *h = bpf == bpf_a ? bpf_b : bpf_a;
@@ -281,11 +271,9 @@ void audio_set_rx_filter(float lo_hz, float hi_hz)
     bpf = h;
 
     nfm_lp_set(hi_hz);
-    cessb_set_band(lo_hz, hi_hz + 100);         /* its two filters are -12 dB at the edge: keep FILT's width */
+    cessb_set_band(lo_hz, hi_hz + 100);
 }
 
-/* CW band-pass: 191-tap FIR (bpf) does the main skirt (>75 dB stopband); for 50 Hz (< 150 Hz)
- * two cascaded RBJ band-pass biquads narrow the passband on top of the FIR. */
 typedef struct { float b0, b2, a1, a2, x1, x2, y1, y2; } bq_t;
 static bq_t cw_bq[2];
 static volatile bool cw_use_bq;
@@ -298,10 +286,6 @@ static bq_t bq_bandpass(float tone_hz, float bw)
     return (bq_t){alpha / a0, -alpha / a0, -2 * cosf(w0) / a0, (1 - alpha) / a0, 0, 0, 0, 0};
 }
 
-/* Own CW decoder tap (cwdec.c): its own band-pass at the tone, 100..200 Hz wide whatever CWF is
- * (a 50 Hz filter rings for ~10 ms and eats the element gaps at speed; 500 Hz lets in more
- * noise), fed from the demodulator output ahead of CWF; mean power per 2 ms frame into a ring
- * read by the main loop. ~0.2 % CPU, only while enabled. */
 #define CWD_FRAME (FS2 * CWDEC_FRAME_MS / 1000)
 #define CWD_RING  128                           /* 256 ms of frames */
 static bq_t cwd_bq[2];
@@ -318,7 +302,7 @@ void audio_set_cw_filter(float tone_hz, float bw)
     bq_t b = bq_bandpass(tone_hz, bw);
     float dbw = bw < 100 ? 100 : bw > 200 ? 200 : bw;
     bq_t d = bq_bandpass(tone_hz, dbw);
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     for (int i = 0; i < 2; i++) {
         cw_bq[i] = b;
         cwd_bq[i] = d;
@@ -366,14 +350,11 @@ static inline void cwd_push(float x)
     }
 }
 
-/* Own LOW CUT: common high-pass for all modes, 50..400 Hz, 4th-order Butterworth (two RBJ biquads,
- * Q 0.5412 / 1.3066) at 16 kHz. One filter in the RX chain (before the AGC), one in TX (SSB / NFM /
- * data, ahead of EQ and compressor); AM TX uses it too (envelope built after it). */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } hp_t;
 static hp_t hp_rx[2], hp_tx[2];
-static hp_t nfm_lp[2];                  /* NFM TX: 4th-order Butterworth low-pass at FILT after the clipper */
+static hp_t nfm_lp[2];
 
-/* NFM TX low-pass at the FILT edge (removes the clipper harmonics, as x6200 lpf2). */
+/* NFM TX low-pass at the FILT edge (removes the clipper harmonics). */
 static void nfm_lp_set(float hi_hz)
 {
     static const float qs[2] = {0.54119610f, 1.30656296f};
@@ -435,8 +416,6 @@ static float bq_run(bq_t *f, float x)
     return y;
 }
 
-/* Dot products with 4 independent accumulators: a single accumulator chains every VFMA on the
- * previous one (~10 cycles/tap); four chains bring it to ~3 cycles/tap. */
 static float dot(const float *c, const float *x, int n)
 {
     float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
@@ -452,8 +431,6 @@ static float dot(const float *c, const float *x, int n)
     return (s0 + s1) + (s2 + s3);
 }
 
-/* Symmetric FIR (h[i] = h[n-1-i]): fold sample pairs first, then one FMA per pair. On the
- * Cortex-M4 a VFMA costs 3 cycles and an add 1, so this nearly halves the cost. */
 static float dot_sym(const float *h, const float *x, int n)
 {
     float s0 = 0, s1 = 0;
@@ -488,9 +465,6 @@ static void dot_sym2(const float *h, const float *x, const float *y, int n, floa
     *oy = sy;
 }
 
-/* I/Q front end as stock (DMA ISR): DC block y = x - x1 + 0.995 y1, then blind adaptive I/Q
- * balance over blocks of 32 samples: c1 ~ E[sgn(I) Q], c2 ~ E[|I|], c3 ~ E[|Q|] (smoothed 0.997),
- * phase = -c1/c2, gain = sqrt(c3^2 - c1^2) / c2; Q' = Q + phase * I, I' = I * gain. */
 #define IQB_N 32
 static float dc_i, dc_q, prev_i, prev_q;
 static float iqb_acc0, iqb_acc1, iqb_acc2, iqb_c1, iqb_c2, iqb_c3, iqb_phase, iqb_gain = 1.0f;
@@ -520,10 +494,6 @@ static void iq_front(float *pi, float *pq)
         iqb_c1 = -0.003f * iqb_acc0 / IQB_N + 0.997f * iqb_c1;
         iqb_c2 = 0.003f * iqb_acc1 / IQB_N + 0.997f * iqb_c2;
         iqb_c3 = 0.003f * iqb_acc2 / IQB_N + 0.997f * iqb_c3;
-        /* Own guard against inf only (c2 -> 0 with a nearly silent I channel). The limits must
-         * stay wide: some G106s need a large correction (raw image rejection 4..16 dB on one
-         * radio vs 43..50 dB on another); clamping to +-0.3 / 0.7..1.4 left the opposite
-         * sideband audible there. Stock has no limits at all. */
         float ph = iqb_c2 > 1e-9f ? iqb_c1 / iqb_c2 : 0;
         iqb_phase = ph < -4.0f ? -4.0f : ph > 4.0f ? 4.0f : ph;
         float g2 = iqb_c2 * iqb_c2;
@@ -536,13 +506,6 @@ static void iq_front(float *pi, float *pq)
     *pi = i * iqb_gain;
 }
 
-/* AGC as stock (DMA ISR): works in dB, target -15 dB, fast attack 0.0578 per 48 kHz sample,
- * 960-sample (20 ms) hang, then slow recovery at a per-mode rate; gain clamped. Runs at 16 kHz
- * and updates the gain every 2 samples (= 6 samples at 48 kHz), constants scaled to match.
- * Look-ahead 10 ms and output scale 0.15 as stock.
- * Own: AGC speed (audio_set_agc): HARD = stock hang/decay, MED/SOFT = longer hang and slower
- * recovery, OFF = fixed gain AGC_OFF_DB (the output stage has ~31 dB headroom above the AGC
- * target before the DAC clips). */
 #define AGC_TARGET_DB  (-15.0f)
 #define AGC_STEP       6                        /* 48 kHz samples per gain update */
 #define AGC_DELAY      (480 / DEC)
@@ -557,15 +520,6 @@ static int agc_hang;
 static float agc_dline[AGC_DELAY];
 static unsigned agc_dpos, agc_sub;
 
-/* Own noise reduction (nr.c, stock has none): spectral Wiener NR on the 16 kHz audio after the
- * band-pass / CW filter and LOW CUT, before the AGC gain (NFM: before the squelch gate). The AGC
- * keeps measuring the signal ahead of the NR, so the loudness of signals is the same with NR on
- * or off and only the noise gets quieter (an AGC after the NR would pull the reduced noise back
- * up in every speech pause; an NR after the AGC would see the noise floor jump with the gain).
- * The NR delays by NR_DELAY (24 ms): its output replaces the AGC delay line, and the detector
- * input is delayed by the difference, so the look-ahead stays 10 ms. ~7 % CPU while on (at most
- * ~11k cycles in one interrupt), nothing while off. Requests from the main loop are taken over at
- * the start of a block (process). */
 #define NR_AGC_LAG (NR_DELAY - AGC_DELAY)
 static nr_t nr_rx __attribute__((section(".ccm")));    /* NOLOAD: nr_reset() in dsp_init() */
 static float nr_dline[NR_AGC_LAG];
@@ -658,9 +612,6 @@ void audio_set_agc_max(float db)
     agc_max_db = db;
 }
 
-/* Hang / recovery time constant per AGC speed (SOFT, MED, HARD) and demodulator group
- * (SSB, CW, AM), ms. HARD = stock: hang 20 ms, decay per sample SSB 0.00041658 (50 ms),
- * CW 0.00208116 (10 ms), AM 4.1658e-05 (500 ms). */
 static const uint16_t agc_times[3][3][2] = {
     {{600, 1000}, {300, 300}, {600, 2000}},     /* SOFT */
     {{250, 250}, {120, 80}, {250, 1000}},       /* MED */
@@ -694,21 +645,21 @@ static volatile float sbp_usb, sbp_lsb;          /* demodulated power per sideba
 
 void audio_sideband_power(float *usb, float *lsb)
 {
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     *usb = sbp_usb;
     *lsb = sbp_lsb;
     sbp_usb = sbp_lsb = 0;
     __enable_irq();
 }
 
-/* Phasing SSB at 16 kHz: I delayed by the Hilbert group delay, Q through the Hilbert FIR. */
+/* Phasing SSB at 16 kHz: I delayed by the Hilbert group delay. */
 static float ssb_demod(float i, float q, int lsb)
 {
     qbuf[hpos] = qbuf[hpos + HILB_N] = q;
     ibuf[hpos] = ibuf[hpos + HILB_N] = i;
     hpos = hpos == HILB_N - 1 ? 0 : hpos + 1;
     const float *qw = &qbuf[hpos];              /* oldest .. newest */
-    /* non-zero taps at n = first, first+2, ...; fold n with HILB_N-1-n (antisymmetric) */
+    /* non-zero taps at n = first, first+2, .... */
     float s0 = 0, s1 = 0;
     for (int j = 0; j + 1 < HILB_PAIRS; j += 2) {
         int n0 = hilb_first + 2 * j, n1 = n0 + 2;
@@ -727,8 +678,7 @@ static float ssb_demod(float i, float q, int lsb)
     return lsb ? l : u;
 }
 
-/* AM: envelope of the complex baseband (carrier at 100 Hz), DC tracked and removed,
- * x2 as stock (mode 7 branch: envelope high-pass * 2.0). */
+/* ---- AM demodulator ---- */
 static float am_dc;
 static float am_demod(float i, float q)
 {
@@ -737,12 +687,7 @@ static float am_demod(float i, float q)
     return 2.0f * (env - am_dc);
 }
 
-/* ===================== NFM (own; stock has the mode name but no NFM) =====================
- * Channel: 16 kHz complex baseband (decimation filter cut-off 8 kHz): +/-2.5 kHz deviation + 3 kHz
- * audio (Carson 11 kHz) fits, +/-5 kHz (Carson 16 kHz) just about. 6 dB/octave de-emphasis with the
- * corner at 300 Hz, unity gain at 1 kHz; full deviation (NFM DEV) at 1 kHz = 1.0 before NFM_RX_OUT. */
-
-/* atan2 with ~0.004 rad error (x (pi/4 + 0.273 (1 - |x|)) on |x| <= 1, octants folded). */
+/* atan2 with ~0.004 rad error (polynomial on |x| <= 1). */
 static inline float fast_atan2(float y, float x)
 {
     float ax = fabsf(x), ay = fabsf(y);
@@ -758,7 +703,7 @@ static inline float fast_atan2(float y, float x)
     return y < 0 ? -a : a;
 }
 
-/* sin / cos of 2 pi * ph (ph in cycles, [0, 1)), table + linear interpolation (~1e-4). */
+/* sin / cos of 2 pi * ph. */
 static inline void fast_sincos(float ph, float *s, float *c)
 {
     float x = ph * SIN_N;
@@ -785,8 +730,6 @@ static inline float sql_step(void)
     return sql_gain;
 }
 
-/* 3-band equaliser (own): low shelf 300 Hz, peak 1.2 kHz, high shelf 2.5 kHz at 16 kHz,
- * RBJ cookbook biquads (direct form I). Separate instances for RX (rx_eq) and TX mic (eq). */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } eq_t;
 static eq_t rx_eq[3], eq[3];
 static volatile bool rx_eq_flat = true, eq_flat = true;
@@ -804,7 +747,7 @@ static float notch_run(float x)
     return y;
 }
 
-/* Own impulse noise blanker: level from radio.c (main loop), taken over at the next sample. */
+/* Own impulse noise blanker: level from radio.c (main loop). */
 void audio_set_nb(int level)
 {
     if (level < 0)
@@ -814,7 +757,7 @@ void audio_set_nb(int level)
     nb_level = level;
 }
 
-/* Request from radio.c (main loop): build the coefficients here, then switch it on. */
+/* Request from radio.c (main loop): build the coefficients here. */
 void audio_set_notch(int on, int hz, int q)
 {
     if (hz < NOTCH_HZ_MIN)
@@ -853,8 +796,7 @@ static inline float rx_eq_apply(float x)
     return eq_run(&rx_eq[2], eq_run(&rx_eq[1], eq_run(&rx_eq[0], x)));
 }
 
-/* Quadrature discriminator arg(z[n] conj z[n-1]); the IQ spectrum inversion only flips the
- * audio polarity. Squelch gate from radio.c with a 5 ms mute ramp. */
+/* ---- NFM (own) ---- */
 static float nfm_demod(float i, float q)
 {
     float re = i * fm_pi + q * fm_pq, im = q * fm_pi - i * fm_pq;
@@ -905,7 +847,7 @@ static float demod12(audio_mode_t m, float i, float q)
     }
 }
 
-/* Per-stage cycle profile (diagnostics): front end, decimation, demod, interpolation. */
+/* Per-stage cycle profile (diagnostics): front end, decimation, demod. */
 static volatile uint32_t prof[4];
 
 /* RX chain for one 48 kHz I/Q sample; returns the 48 kHz audio sample. */
@@ -914,7 +856,7 @@ static float rx48(audio_mode_t m, float i, float q)
     uint32_t t = DWT_CYCCNT, t2;
     nb_set_level(&nb, nb_level);                /* settings from the main loop */
     iq_front(&i, &q);
-    spec_push(i, q);
+    spec_push(i, q);                    /* same orientation as the RX front end */
     t2 = DWT_CYCCNT; prof[0] += t2 - t; t = t2;
     dbuf_i[dpos] = dbuf_i[dpos + NDEC] = i;
     dbuf_q[dpos] = dbuf_q[dpos + NDEC] = q;
@@ -967,10 +909,6 @@ static void dma_setup(int s, uint32_t chsel, uint32_t dir, volatile void *periph
                    | (dir << 6);
 }
 
-/* Everything audio_start() set up back to the reset state (G106 OPEN 1.0.5): DSP interrupt off,
- * both I2S slaves and DMA streams stopped (waits until the streams really are off), SPI2 + I2S2ext
- * reset (drops a stale half-word in DR / OVR that would shift the stream by 16 bits), buffers and
- * the block counter cleared. Safe before the first audio_start(). */
 void audio_stop(void)
 {
     volatile uint32_t *i2s = (volatile uint32_t *)I2S2_BASE;
@@ -980,13 +918,13 @@ void audio_stop(void)
     RCC->APB1ENR |= 1u << 14;                           /* SPI2 */
     __dsb();
     REG32(0xE000E180) = 1u << 14;               /* NVIC ICER: DSP interrupt off */
-    i2s[7] &= ~(1u << 10);
+    i2s[7] &= ~(1u << 10);                      /* I2SE off */
     ext[7] &= ~(1u << 10);
     DMA_S(RX_STREAM, 0x00) = 0;
     DMA_S(TX_STREAM, 0x00) = 0;
     while ((DMA_S(RX_STREAM, 0x00) | DMA_S(TX_STREAM, 0x00)) & 1)
         ;
-    RCC->APB1RSTR |= 1u << 14;                  /* SPI2RST */
+    RCC->APB1RSTR |= 1u << 14;                  /* SPI2RST: SPI2 + I2S2ext back to reset state */
     __dsb();
     RCC->APB1RSTR &= ~(1u << 14);
     __dsb();
@@ -1041,10 +979,6 @@ int audio_start(void)
     DMA_S(TX_STREAM, 0x00) |= 1;
     DMA_S(RX_STREAM, 0x00) |= 1;
 
-    /* As stock main (0x080305a4): armed before codec_init(), so the slave is waiting when
-     * the codec (clock master) starts BCLK/WCLK and locks onto the first frame. Enabling it on
-     * running clocks (with a WS-edge wait) made the L/R = I/Q order depend on code layout and
-     * on the radio: mirrored sidebands on another G106. */
     ext[7] |= 1u << 10;                         /* I2SE */
     i2s[7] |= 1u << 10;
 
@@ -1073,16 +1007,6 @@ void audio_i2s_info(audio_i2s_info_t *o)
     o->swap_out = swap_out;
 }
 
-/* Re-synchronise both I2S slaves on the running codec clocks. RM0090: a Philips slave has to be
- * enabled while WS is high, then it locks onto the next falling edge (= left channel first).
- * Two things made the old version fail at random:
- *  - the peripherals kept their state: an unread RXNE half-word (or OVR) in SPI2 DR went into
- *    rx_buf[0] as soon as the DMA request was enabled, shifting the whole stream by 16 bits;
- *    the same for a stale half-word in the ext TX data register. SPI2RST (resets SPI2 and
- *    I2S2ext) clears all of it.
- *  - "WS is high" was polled at an arbitrary point of the high phase, possibly just before the
- *    falling edge, so the two slaves could catch different frames. Now the enable follows a
- *    rising edge of WS (low -> high), ~30 BCLK before the next falling edge. */
 int audio_i2s_restart(void)
 {
     volatile uint32_t *i2s = (volatile uint32_t *)I2S2_BASE;
@@ -1105,22 +1029,22 @@ int audio_i2s_restart(void)
     dma_setup(TX_STREAM, 2, 1, &ext[3], tx_buf);
     DMA_LIFCR = 0x0F7D0F7D;
     DMA_HIFCR = 0x0F7D0F7D;
-    DMA_S(RX_STREAM, 0x00) |= (1u << 4) | (1u << 3);
+    DMA_S(RX_STREAM, 0x00) |= (1u << 4) | (1u << 3);   /* TCIE, HTIE */
     i2s[7] = (1u << 11) | (1u << 8) | (2u << 1) | 1u;
     ext[7] = (1u << 11) | (0u << 8) | (2u << 1) | 1u;
-    i2s[1] = 1u << 0;
-    ext[1] = 1u << 1;
+    i2s[1] = 1u << 0;                           /* RXDMAEN */
+    ext[1] = 1u << 1;                           /* TXDMAEN */
     DMA_S(TX_STREAM, 0x00) |= 1;
     DMA_S(RX_STREAM, 0x00) |= 1;
 
     int res = -1;
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     uint32_t n = 0;
     while (n < 40000 && (GPIOB->IDR & (1u << 12)))      /* wait for WS low ... */
         n++;
     while (n < 80000) {                                 /* ... then its rising edge (~1 ms max) */
         if (GPIOB->IDR & (1u << 12)) {
-            ext[7] |= 1u << 10;
+            ext[7] |= 1u << 10;    /* I2SE */
             i2s[7] |= 1u << 10;
             res = 0;
             break;
@@ -1129,7 +1053,7 @@ int audio_i2s_restart(void)
     }
     __enable_irq();
     REG32(0xE000E280) = 1u << 14;               /* NVIC ICPR: drop a stale pending request */
-    REG32(0xE000E100) = 1u << 14;
+    REG32(0xE000E100) = 1u << 14;               /* NVIC: DMA1_Stream3 */
     i2s_restarts++;
     i2s_last = res;
     return res;
@@ -1140,7 +1064,7 @@ void audio_set_mode(audio_mode_t m)
     agc_params(m, agc_speed);                   /* stock decay rates per mode, see agc_times */
     if (m >= AUDIO_USB && m <= AUDIO_NFM) {     /* NR: new noise estimate for another RX mode; */
         if (m != nr_mode)                       /* back from TX: only drop the old audio */
-            nr_reset_req = true;
+            nr_reset_req = true;    /* stale estimate from the last time it was on */
         else if (mode != m)
             nr_flush_req = true;
         nr_mode = m;
@@ -1155,7 +1079,7 @@ void audio_set_gain(float g)
 
 void audio_stats(float *pl, float *pr, uint32_t *blocks)
 {
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     *pl = peak_l;
     *pr = peak_r;
     *blocks = block_count;
@@ -1180,12 +1104,6 @@ static inline void out_sample(volatile uint16_t *p, float x)
     p[1] = v & 0xFFFF;
 }
 
-/* ===================== TX voice chain =====================
- * 48 kHz: mic (left ADC) or data input (right ADC) -> DC block -> decimate by 3
- * 16 kHz: band-pass 20 Hz .. FILT (same taps as RX) -> peak limiter (ALC) ->
- *         SSB: I = delayed x, Q = +/- Hilbert(x) [-> CESSB, cessb.c];  AM: I = Q = carrier + modulation
- * 48 kHz: interpolate I and Q by 3 -> power factor + DC offsets.
- * Full scale: SSB peak envelope = the CW carrier vector (I = Q = 0.045 x power). */
 static float tx_dc, tx_prev;
 static float tdbuf[2 * NDEC];
 static unsigned tdpos, tdphase;
@@ -1198,14 +1116,8 @@ static unsigned typos;
 static float alc_env, alc_gain = 1.0f;
 static volatile float tx_peak;                  /* peak before the limiter (diag) */
 
-/* Own: NFM always runs the speech compressor (at least +20 dB, target 1.0 of full scale): the
- * deviation is the received audio level. After it (as x6200_bb_fw sdr_tx.c / sdr_nbfm.c): a soft
- * clipper (|x| <= 1, knee at 0.894 = their 1.26 / 1.41), the low-pass at FILT, then the
- * pre-emphasis with no limiter behind it (the old slow peak limiter after the pre-emphasis pulled
- * the whole speech down by up to ~9 dB on every sibilant). Highs may exceed the nominal deviation,
- * as in x6200. FM itself is generated at 48 kHz (tx48). */
 #define NFM_MIN_GAIN  10.0f                     /* +20 dB */
-#define NFM_TARGET    1.0f                      /* drives the clipper ~1-2 dB (sim: +3 dB RMS deviation vs 0.8 + limiter) */
+#define NFM_TARGET    1.0f
 #define NFM_CLIP_T    0.894f
 #define NFM_CLIP_M    1.0f
 
@@ -1255,10 +1167,6 @@ static eq_t eq_design(int type, float f0, float gain_db)
     return (eq_t){b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0, 0, 0, 0, 0};
 }
 
-/* Speech compressor (own): upward compression towards a target level with a noise gate.
- * Envelope: attack ~1 ms, release ~150 ms (16 kHz). Gain = target / env, limited to
- * 2 dB x level; below the gate the gain is held (no pumping up of background noise).
- * Gain smoothing: fast decrease, slow increase. Runs before the peak limiter. */
 static volatile float comp_max_gain = 1.0f;     /* 1 = off */
 static float comp_env, comp_g = 1.0f;
 
@@ -1282,8 +1190,6 @@ static float compress(float y, float max_gain, float target)
     return y * comp_g;
 }
 
-/* Own CESSB (cessb.c): SSB voice only, after the Hilbert; the peak limiter above bounds the audio,
- * not the envelope, which overshoots by up to ~60 %. */
 static volatile float cessb_drive;              /* gain into the envelope clipper, 0 = off */
 static bool cessb_live;                         /* ISR: the stage ran on the previous sample */
 
@@ -1297,7 +1203,7 @@ void audio_set_cessb(int level)
 static void eq_set(eq_t dst[3], volatile bool *flat, int low_db, int mid_db, int high_db)
 {
     eq_t n[3] = {eq_design(0, 300, low_db), eq_design(1, 1200, mid_db), eq_design(2, 2500, high_db)};
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     for (int k = 0; k < 3; k++) {           /* keep the filter state, swap coefficients */
         n[k].x1 = dst[k].x1; n[k].x2 = dst[k].x2; n[k].y1 = dst[k].y1; n[k].y2 = dst[k].y2;
         dst[k] = n[k];
@@ -1316,11 +1222,6 @@ void audio_set_rx_eq(int low_db, int mid_db, int high_db)
     eq_set(rx_eq, &rx_eq_flat, low_db, mid_db, high_db);
 }
 
-/* AM TX (own): the same speech processing as SSB (DC block, 16 kHz band-pass FILT AM + LOW CUT,
- * +12 dB, mic EQ, compressor, peak limiter |m| <= 1 in tx16), then the envelope
- * (1 + 0.94 m) x carrier at 48 kHz, I = Q. The stock AM chain (4-biquad band-pass, 5-biquad
- * low-pass, no limiter) at its stock carrier saturated the PA and sounded hoarse; the carrier is
- * set by AM DRIVE (x 0.0005 FS at HIGH, LOW / MID = -8 / -4 dB). */
 #define AM_DEPTH      0.94f
 static volatile float am_scale = 6 * 0.0005f;
 
@@ -1329,17 +1230,6 @@ void audio_set_am_drive(int level)
     am_scale = (level < 1 ? 1 : level > 20 ? 20 : level) * 0.0005f;
 }
 
-/* AM TX type (SETTINGS > TX > AM TX TYPE): AM_TX_OWN = the chain above. The other two run at
- * 48 kHz on the DC-blocked mic sample and skip the 16 kHz chain (no FILT / LOW CUT / EQ):
- *  - AM_TX_G106 = stock G106 V1.4b01 (DMA ISR mode 7): 4-biquad low-pass (0x0803873c, +5.5 dB,
- *    edge ~6.5 kHz) -> x 0.476 + 0.5 -> 5-biquad low-pass (0x08038914, DC gain 2, ~4.5 kHz)
- *    -> x 0.05 x 0.495, I = Q; carrier 0.0248 FS x stock power 0.2 / 0.4 / 1.0.
- *  - AM_TX_G90 = the own AM of g90_open (txdsp.c mod_am, tx_clean = 1): the same 4-biquad
- *    low-pass x 0.18875 -> 3 kHz elliptic low-pass (g90_open txssb_lp row 3000 Hz, / 2.70) ->
- *    m = 40 z x 2.5 (+8 dB make-up) -> [COMP > 0: g90_open comp_run, target 0.8, max +15 dB] ->
- *    look-ahead limiter |m| <= 1 (1 ms, release 100 ms) -> carrier x (1 + 0.94 m), I = Q.
- *    Its carrier (ceiling 0.2 FS PEP + power loop) belongs to the G90 PA: here = AM DRIVE.
- * Coefficients {b0, b1, b2, a1, a2}, y = b x - a y (g90_open tables store -a1, -a2). */
 static const eq_t am_lp4_init[4] = {        /* G106 0x0803873c = G90 0x08017344 */
     {0.0581458807f, 0.075787425f, 0.0581458807f, -1.6387409f, 0.701693177f, 0, 0, 0, 0},
     {0.224657804f, -0.0895784199f, 0.224657804f, -1.53294802f, 0.796757579f, 0, 0, 0, 0},
@@ -1367,6 +1257,7 @@ static const eq_t am_lp5_g90[5] = {         /* g90_open txssb_lp[20] (3000 Hz), 
 #define AM_G90_COMPG  5.62f                     /* g90_open COMP_MAXG (+15 dB) */
 #define AM_LIM_N      48                        /* g90_open lim48: 1 ms look-ahead */
 static volatile uint8_t am_type = AM_TX_OWN;
+/* ---- TX voice chain ---- */
 static uint8_t am_cur = 0xFF;                   /* type the filter state belongs to (ISR) */
 static eq_t am_lp4[4], am_lp5[5];
 static float am_cenv, am_cg = 1.0f;             /* g90_open comp_run state */
@@ -1397,9 +1288,6 @@ static void am_lim_reset(void)
     am_lim.pos = am_lim.age = 0;
 }
 
-/* g90_open lim_run: returns the sample AM_LIM_N - 1 earlier x gain, gain <= 1 / |x| of every
- * sample in the window; r = required gain, m = window minimum, mean of m over the window
- * (reaches r when that peak leaves the delay line), release one-pole upwards (100 ms). */
 static float am_lim_run(float x)
 {
     unsigned n = AM_LIM_N, p = am_lim.pos;
@@ -1438,8 +1326,6 @@ static float am_lim_run(float x)
     return am_lim.d[p] * g;
 }
 
-/* One AM sample of the G106 / G90 chains: x = DC-blocked mic, returns the envelope at full
- * ramp before the power factor (I = Q). */
 static float am_stock(float x)
 {
     if (am_cur != am_type) {
@@ -1477,7 +1363,6 @@ static float am_stock(float x)
     return (1.0f + AM_DEPTH * m) * am_scale;
 }
 
-
 static void tx16(audio_mode_t m, float x, float *oi, float *oq)
 {
     /* band-pass, then a fast-attack / slow-release peak limiter to |x| <= 1 */
@@ -1488,7 +1373,7 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
         y = eq_run(&eq[2], eq_run(&eq[1], eq_run(&eq[0], y)));
     if (!tx_data_src) {
         float mg = comp_max_gain;
-        if (m == AUDIO_TX_NFM) {
+        if (m == AUDIO_TX_NFM) {    /* i = modulating audio, 1.0 = NFM DEV; full carrier */
             if (mg < NFM_MIN_GAIN)
                 mg = NFM_MIN_GAIN;
             y = compress(y, mg, NFM_TARGET);
@@ -1496,7 +1381,7 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
             y = compress(y, mg, 0.5f);
         }
     }
-    if (m == AUDIO_TX_NFM) {                    /* clipper, low-pass, pre-emphasis; FM at 48 kHz */
+    if (m == AUDIO_TX_NFM) {                    /* i = modulating audio, 1.0 = NFM DEV; full carrier */
         y = hp_run(nfm_lp, soft_clip(y));
         float e = pre_b0 * y + pre_b1 * fm_pre_x - pre_a1 * fm_pre_y;
         fm_pre_x = y;
@@ -1539,8 +1424,6 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
     if (ce) {
         if (!cessb_live)
             cessb_reset();
-        /* hilb_nz runs oldest to newest, so h = -Hilbert(x) here: cessb_run() keeps the positive
-         * frequencies only and wants +Hilbert (with h as is it removes the whole signal). */
         float ci = *oi * drive, cq = -h * drive;
         cessb_run(&ci, &cq);
         *oi = ci;
@@ -1558,7 +1441,7 @@ static void tx48(audio_mode_t m, float l, float r, float *oi, float *oq)
     if (m == AUDIO_TX_AM && am_type != AM_TX_OWN) {     /* stock G106 / G90 chain at 48 kHz */
         float v = am_stock(tx_dc);
         spec_push(v, v);
-        tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;
+        tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;    /* 10 ms */
         tx_ramp = tx_ramp < 0 ? 0 : tx_ramp > 1 ? 1 : tx_ramp;
         float a = tx_ramp * (am_cur == AM_TX_G106 ? tx_power
                                                   : tx_power > 0.9f ? 1.0f : tx_power > 0.3f ? 0.63f : 0.4f);
@@ -1577,12 +1460,12 @@ static void tx48(audio_mode_t m, float l, float r, float *oi, float *oq)
     }
     float i = dot(h_int[tdphase], &tybuf_i[typos], NPH);
     float q = dot(h_int[tdphase], &tybuf_q[typos], NPH);
-    if (m == AUDIO_TX_AM) {
+    if (m == AUDIO_TX_AM) {                     /* modulating signal |m| <= 1, envelope built at 48 kHz */
         float mod = i * AM_DEPTH;
         mod = mod > 0.98f ? 0.98f : mod < -0.98f ? -0.98f : mod;    /* interpolation overshoot */
         float v = (1.0f + mod) * am_scale;
         spec_push(v, v);
-        tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;
+        tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;    /* 10 ms */
         tx_ramp = tx_ramp < 0 ? 0 : tx_ramp > 1 ? 1 : tx_ramp;
         float a = tx_ramp * (tx_power > 0.9f ? 1.0f : tx_power > 0.3f ? 0.63f : 0.4f);
         tx_out(v * a, v * a, oi, oq);
@@ -1597,7 +1480,7 @@ static void tx48(audio_mode_t m, float l, float r, float *oi, float *oq)
     }
     spec_push(i * 0.0636396f, q * 0.0636396f);      /* TX spectrum (stock shows it too) */
 
-    tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;
+    tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;          /* 10 ms */
     tx_ramp = tx_ramp < 0 ? 0 : tx_ramp > 1 ? 1 : tx_ramp;
     float a = 0.0636396f * tx_ramp * tx_power;              /* = |(0.045, 0.045)| */
     tx_out(i * a, q * a, oi, oq);
@@ -1616,10 +1499,6 @@ void audio_capture_iq(float *buf, unsigned n)
         ;
 }
 
-/* NaN/inf guard: one non-finite sample leaves the AGC (and the I/Q balance) stuck at NaN for
- * good, since every comparison with NaN is false: silence and an empty scope until reboot.
- * Checked once per block; on a hit all DSP state is cleared. The first bad variable is kept
- * for `astat`. */
 static volatile uint32_t dsp_resets, dsp_fault;
 
 static void dsp_state_reset(void)
@@ -1644,7 +1523,7 @@ static void dsp_state_reset(void)
     }
     cwd_acc = 0;
     cwd_n = 0;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 3; k++) {           /* keep the filter state, swap coefficients */
         eq[k].x1 = eq[k].x2 = eq[k].y1 = eq[k].y2 = 0;
         rx_eq[k].x1 = rx_eq[k].x2 = rx_eq[k].y1 = rx_eq[k].y2 = 0;
     }
@@ -1669,7 +1548,7 @@ static void dsp_state_reset(void)
     cessb_reset();
     memset(&nt_bq, 0, sizeof nt_bq);
     nb_reset(&nb);
-    nb_set_level(&nb, nb_level);
+    nb_set_level(&nb, nb_level);                /* settings from the main loop */
 }
 
 static void dsp_check(void)
@@ -1783,7 +1662,7 @@ static volatile uint32_t isr_cycles_max, isr_cycles_sum, isr_count;
 void audio_cpu_load(uint32_t *avg_pct, uint32_t *max_pct)
 {
     const uint32_t per_block = SYSCLK_HZ / (AUDIO_FS / AUDIO_BLOCK);
-    __disable_irq();
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     uint32_t n = isr_count ? isr_count : 1;
     *avg_pct = (uint32_t)((uint64_t)isr_cycles_sum * 100 / n / per_block);
     *max_pct = isr_cycles_max * 100 / per_block;

@@ -1,3 +1,4 @@
+/* Spectrum scope and FFT-based S-meter. */
 #include <math.h>
 #include "audio.h"
 #include "settings.h"
@@ -18,7 +19,7 @@ static float dbm = -140.0f;
 static uint32_t nan_frames;
 
 #define BIN_HZ   (48000.0f / N)
-#define HANN_ENBW 1.5f                  /* sum of the squared bins of a carrier / its squared peak bin */
+#define HANN_ENBW 1.5f
 
 /* stock scope constants (CCM 0x10000090 / 94 / a0, 0x10000014 per display mode) */
 #define REF_RISE   0.025f
@@ -34,7 +35,7 @@ void spectrum_init(void)
         tw[2 * k] = cosf(2 * PI_F * k / N);
         tw[2 * k + 1] = -sinf(2 * PI_F * k / N);
     }
-    audio_spectrum_capture(frame, N);
+    audio_spectrum_capture(frame, N);           /* re-arm while we draw */
 }
 
 static void fft(float *x)
@@ -60,8 +61,6 @@ static void fft(float *x)
             }
 }
 
-/* TX only (level of the generated I/Q): bins of each mode as stock 0x0802d404; L-D / U-D use the
- * whole span, CW / CWR without bins 512..514 (stock 512..529 / 495..512). RX: see spectrum_poll(). */
 static void tx_passband(int mode, int *lo, int *hi)
 {
     static const int16_t pb[MODE_COUNT][2] = {
@@ -71,7 +70,7 @@ static void tx_passband(int mode, int *lo, int *hi)
     *hi = pb[mode][1];
 }
 
-/* Sum of spec over the fractional bin range [a, b) via linear interpolation of the prefix sums. */
+/* Sum of spec over the fractional bin range [a. */
 static float range_sum(float a, float b)
 {
     if (a < 0) a = 0;
@@ -90,11 +89,9 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, fl
     for (int i = 0; i < 2 * N; i++)
         if (!isfinite(frame[i])) {              /* never let one bad frame poison ref_db */
             nan_frames++;
-            audio_spectrum_capture(frame, N);
+            audio_spectrum_capture(frame, N);    /* re-arm while we draw */
             return false;
         }
-    /* In RX, drop the frame's residual complex DC before windowing so it does not leak through
-     * the Hann sidelobes into the centre bins (in TX, CW / AM carriers sit right at DC). */
     float mi = 0, mq = 0;
     if (!tx) {
         for (int i = 0; i < N; i++) {
@@ -109,8 +106,6 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, fl
         frame[2 * i + 1] = (frame[2 * i + 1] - mq) * window[i];
     }
     fft(frame);
-    /* Our raw I/Q spectrum is inverted (USB appears at negative bins): mirror so that the index
-     * grows with RF frequency, DC at 512, like stock. */
     for (int k = 0; k < N; k++) {
         int src = (N - (k - N / 2)) & (N - 1);
         float re = frame[2 * src], im = frame[2 * src + 1];
@@ -130,9 +125,6 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, fl
                 mx = spec[k];
         dbm = 20.0f * log10f(mx / 2048.0f + 1e-12f) + 16.0f - 60.0f - (preamp ? 12.0f : 0.0f);
     } else {
-        /* Own: total power inside the receiver's passband (stock: strongest bin of a fixed range,
-         * which reads noise and speech too low). Divided by the window's noise bandwidth a carrier
-         * reads as with the stock formula and its constants (+16 - 15 dB, 12 dB preamp). */
         int lo = N / 2 + (int)ceilf(lo_hz / BIN_HZ), hi = N / 2 + (int)floorf(hi_hz / BIN_HZ);
         float p = 0;
         for (int k = lo < 0 ? 0 : lo; k <= hi && k < N; k++)
@@ -141,8 +133,6 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, fl
               (preamp ? 12.0f : 0.0f) + smeter_cal;
     }
 
-    /* Own zoom around the centre: each column covers 8 / zoom bins; the sum is normalised back
-     * to 8 bins so levels do not change with zoom (zoom 1 = stock). */
     cum[0] = 0;
     for (int k = 0; k < N; k++)
         cum[k + 1] = cum[k] + spec[k];

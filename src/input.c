@@ -1,3 +1,4 @@
+/* Front panel input: key matrix and encoders. */
 #include <stdbool.h>
 #include "stm32f4.h"
 #include "input.h"
@@ -16,7 +17,7 @@ static const pin_t enc_pins[ENC_COUNT][2] = {
     {{GPIOC, 13}, {GPIOB, 9}},
     {{GPIOB, 8}, {GPIOC, 12}},
 };
-/* Not yet identified inputs (stock configures them as inputs): PTT/key/encoder push? */
+/* Not yet identified inputs (stock configures them as inputs). */
 static const pin_t misc[] = {
     {GPIOC, 2}, {GPIOC, 3}, {GPIOC, 4}, {GPIOA, 6}, {GPIOA, 7}, {GPIOB, 2},
 };
@@ -190,8 +191,6 @@ uint16_t input_keys_down(void)
     return stock_code(keys_down);
 }
 
-/* Drop queued key events and the current press session (no SHORT / LONG for keys that are
- * still held: they report again only after a full release). */
 void input_flush(void)
 {
     __disable_irq();

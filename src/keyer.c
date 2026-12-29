@@ -1,3 +1,4 @@
+/* CW keyer, ticked at 1 kHz. */
 #include <stdint.h>
 #include <string.h>
 #include "stm32f4.h"
@@ -12,7 +13,7 @@ enum { MODE_MAN, MODE_AUTO_L, MODE_AUTO_R };
 enum { ELEM_NONE, ELEM_DOT, ELEM_DASH };
 
 static volatile bool enabled, ready, request;
-static volatile bool qsk_on = true;    /* stock init: +0x24 = 1 at boot, whatever the saved QSK flag says */
+static volatile bool qsk_on = true;
 static volatile int speed_wpm = 20, mode = MODE_MAN, iambic = 1, hang_ms = 500, tone_hz = 800;
 static volatile float dot_ms = 60.0f, ratio = 3.0f;
 
@@ -125,7 +126,7 @@ bool keyer_down(void)
     return key;
 }
 
-/* Stock key-out callback 0x0802221c: sidetone on the edges, carrier envelope, TX request. */
+/* Stock key-out callback 0x0802221c: sidetone on the edges. */
 static void key_out(int k, int act)
 {
     bool on = k;
@@ -191,7 +192,7 @@ void keyer_send(const char *text)
 
 void keyer_stop(void)
 {
-    msg_on = false;
+    msg_on = false;    /* the operator takes over */
 }
 
 bool keyer_sending(void)
@@ -210,13 +211,13 @@ bool keyer_send_aborted(void)
     return msg_aborted;
 }
 
-/* Next element of the text: 3 dots of silence after a character, 7 between words. */
+/* Next element of the text: 3 dots of silence after a character. */
 static void msg_next(void)
 {
     while (!*msg_el) {
         char c = msg[msg_pos];
         if (!c) {
-            msg_on = false;
+            msg_on = false;                     /* the operator takes over */
             return;
         }
         msg_pos++;
@@ -265,9 +266,6 @@ void keyer_tick_1ms(void)
     }
 
     int p = (~GPIOA->IDR >> PIN_DOT & 1) | ((~GPIOA->IDR >> PIN_DASH & 1) << 1);
-    /* QSK on: wait for the T/R switching, the element starts later. QSK off: the key never requests
-     * TX, so the paddles are read in RX too, as stock (0x080221fc has no gate): sidetone only,
-     * practice mode (issue #13); with PTT held the same elements key the carrier. */
     if (!ready && qsk_on) {
         if (p)
             request = true;

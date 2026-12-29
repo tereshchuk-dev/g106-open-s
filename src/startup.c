@@ -1,6 +1,4 @@
-/* Vector table and reset handler. Entered from the stock bootloader by a plain
- * jump (no MCU reset), so peripheral/NVIC state left by the bootloader is cleaned
- * up here. GPIO state is deliberately NOT touched: PC7 (power latch) must stay high. */
+/* Vector table and reset handler. */
 #include "stm32f4.h"
 
 extern uint32_t _estack, _sidata, _sdata, _edata, _sbss, _ebss;
@@ -46,8 +44,6 @@ void (*const vector_table[16 + NUM_IRQ])(void) = {
 
 static void reset_c(void) __attribute__((noreturn, used));
 
-/* The stock bootloader loads MSP with *(SP & 0xFFFFF) instead of SP (0x080016a4), i.e.
- * garbage. Set SP ourselves before anything touches the stack (stock __main does the same). */
 __attribute__((naked)) void Reset_Handler(void)
 {
     __asm volatile(
@@ -65,8 +61,6 @@ static void reset_c(void)
     __dsb();
     __isb();
 
-    /* Drop whatever the bootloader (or a previous app, after an SWD hot-swap) left armed.
-     * The bootloader leaves DMA2 Stream5 running (USART1 RX -> 0x2000078c, inside our stack). */
     SYSTICK->CTRL = 0;
     for (int n = 0; n < 2; n++) {
         uint32_t dma = 0x40026000 + 0x400 * n;

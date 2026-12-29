@@ -1,3 +1,4 @@
+/* RF front end control: two bit-banged shift registers. */
 #include "stm32f4.h"
 #include "versaclock.h"
 #include "rf.h"
@@ -20,8 +21,6 @@ static void out_pin(unsigned pin)
     GPIOA->MODER = (GPIOA->MODER & ~(3u << 2 * pin)) | (1u << 2 * pin);
 }
 
-/* ~1 us: 74HC595 setup/pulse-width margins at 3.3 V (back-to-back GPIO writes are only ~12 ns
- * apart at 168 MHz; stock's GPIO_WriteBit calls were naturally slow). */
 static void sr_delay(void)
 {
     for (volatile int i = 0; i < 40; i++)

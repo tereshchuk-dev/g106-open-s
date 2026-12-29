@@ -1,3 +1,4 @@
+/* Board setup. */
 #include "stm32f4.h"
 #include "board.h"
 #include "system.h"
@@ -27,8 +28,6 @@ void board_init(void)
     gpio_output(GPIOC, LED_PIN, true);          /* RX/TX LED: 1 = green (RX), 0 = red (TX) */
 }
 
-/* RF control lines in the stock RX state (radio_trx_task 0x08029f90). PC5 is driven high
- * by stock only in TX (PA enable?), so keeping it low here keeps the transmitter off. */
 void board_rf_rx_state(void)
 {
     gpio_output(GPIOC, 5, false);   /* TX enable (?) */
@@ -37,14 +36,14 @@ void board_rf_rx_state(void)
     gpio_output(GPIOA, 8, true);    /* RX enable (?) */
 }
 
-/* RF/control lines as stock power-off (0x08029d6c): PA15, PC10, PA8 high; PB1, PC5, PC9 low. */
+/* RF/control lines as stock power-off (0x08029d6c): PA15, PC10, PA8 high. */
 void board_rf_off_state(void)
 {
     gpio_output(GPIOA, 15, true);
-    gpio_output(GPIOC, LED_PIN, true);
-    gpio_output(GPIOA, 8, true);
-    gpio_output(GPIOB, 1, false);
-    gpio_output(GPIOC, 5, false);
+    gpio_output(GPIOC, LED_PIN, true);          /* RX/TX LED: 1 = green (RX), 0 = red (TX) */
+    gpio_output(GPIOA, 8, true);    /* RX enable (?) */
+    gpio_output(GPIOB, 1, false);   /* T/R */
+    gpio_output(GPIOC, 5, false);   /* TX enable (?) */
     gpio_output(GPIOC, 9, false);   /* preamp */
 }
 
@@ -63,8 +62,6 @@ void led_toggle(void)
     GPIOC->ODR ^= 1u << LED_PIN;
 }
 
-/* Same sequence as stock (0x08029e96): drop latch, wait for key release, reset.
- * While the key is held the radio stays powered through the key itself. */
 void power_off(void)
 {
     __disable_irq();

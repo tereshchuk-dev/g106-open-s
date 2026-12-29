@@ -1,3 +1,4 @@
+/* Waterfall: 2D history of the spectrum scope. */
 #include "stm32f4.h"
 #include "display.h"
 #include "spectrum.h"

@@ -1,35 +1,11 @@
-/* CAT on USART1, following the stock firmware: Icom CI-V, 19200 8N1, no echo
- * (stock: init 0x08026788, frame parser 0x08021f1c, command handler 0x0802eb00).
- *
- * Frame: FE FE <to> <from> <cmd> [data...] FD. Like stock, any <to> address is accepted and
- * the reply goes back with the addresses swapped: FE FE <from> <to> ... FD. Answers are either
- * FB (ok), FA (not good) or <cmd> <data>. Frequencies are 5 BCD bytes, least significant first.
- *
- *   00/03/05            read / set frequency (550 kHz .. 30 MHz, clamped)
- *   01/04/06            read / set mode: [mode filter]; 00 LSB 01 USB 02 AM 03 CW 05 FM 07 CW-R,
- *                       LSB/USB become L-D/U-D while the data mode is on (1A 06)
- *   02                  band edges 550 kHz - 30 MHz
- *   07                  (none) VFO mode, 00 VFO A, 01 VFO B, A0 A=B, B0 swap A/B
- *   0F                  split: read / set 00, 01 (work flags bit2, as the SPL soft key)
- *   11                  attenuator: none (reads 0, set ignored)
- *   14 01 / 14 0A       AF level 0..255 (volume 0..46) / RF power (TXP LOW/MID/HIGH);
- *                       other 14 xx levels are only stored, as stock
- *   15 02               S-meter 0..255 = -123..-23 dBm (stock scale)
- *   16 02 / 16 12 / 16 50   preamp / AGC (read only, stock values) / dial lock
- *   19 00               transceiver ID 0x70
- *   1A 03 / 1A 06       filter width (read) / data mode (L-D, U-D)
- *   1C 00               PTT: TX in SSB, AM, NFM like the PTT input; dropped if no frame
- *                       arrives for CAT_PTT_MS (stock does this too)
- *   1D 01 / 1D 19 / 1D 02 01 xx   Xiegu: SYSTEM CAL (opens SETTINGS > CAL, as stock opens its
- *                       calibration menu) / 19 01 06 / PB0 output (volume push)
- *   21 00/01/02         RIT offset / RIT / delta-TX: only stored, as stock
- *   25 / 26             frequency / mode of the selected (00) or unselected (01) VFO
- *
- * Deviations from stock (protocol fixes): malformed frames and unknown modes get FA (stock
- * answers FB or picks AM); 1A 03 is BCD with the real filter width (stock sends fixed binary
- * values); 25 / 26 echo the VFO selector (stock: the current VFO number) and 25 tunes at once;
- * 14 0A sets TXP; frequency, mode and VFO changes are refused (FA) while transmitting or in
- * WFM. */
+/* CAT (Icom CI-V) on USART1, 19200 8N1. Frame: FE FE <to> <from> <cmd> [data] FD,
+ * reply with the addresses swapped. Frequencies are 5 BCD bytes, least significant first.
+ *   00/03/05 frequency, 01/04/06 mode, 02 band edges, 07 VFO, 0F split, 11 attenuator,
+ *   14 levels (01 AF 0..255, 0A RF power), 15 02 S-meter, 16 02/12/50 preamp / AGC / lock,
+ *   19 00 ID 0x70, 1A 03/06 filter width / data mode, 1C 00 PTT, 1D 01/19/02 01 Xiegu,
+ *   21 00..02 RIT, 25/26 frequency / mode of the selected or unselected VFO.
+ * Unknown modes and malformed frames get FA; mode / frequency / VFO changes are refused
+ * while transmitting or in WFM. */
 #include <string.h>
 #include "system.h"
 #include "uart.h"
@@ -59,7 +35,7 @@ static unsigned rlen;
 static bool ptt, seen;
 static uint32_t last_frame;
 
-/* Stored-only values, as stock (0x20002518 levels, 0x20000324 RIT, 0x20000312/3 flags). */
+/* Stored-only values, as stock. */
 static uint16_t levels[0x1A];
 static int16_t rit_hz;
 static uint8_t rit_on, dtx_on;
@@ -145,8 +121,6 @@ static int mode_of(uint8_t c, bool data_mode)
     }
 }
 
-/* Icom filter-width index (1A 03): SSB/CW 0..9 = 50..500 Hz, 10..40 = 600..3600 Hz;
- * AM/FM 0..49 = 200 Hz..10 kHz. */
 static unsigned filter_index(int m, int hz)
 {
     int i;

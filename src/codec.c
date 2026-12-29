@@ -1,3 +1,4 @@
+/* TLV320AIC3204 codec on I2C2 @0x18, reset on PC6. */
 #include "stm32f4.h"
 #include "system.h"
 #include "i2c.h"
@@ -113,8 +114,6 @@ static const creg_t rx_seq[] = {
     {1, 0x33, 0x20},                    /* MICBIAS off */
 };
 
-/* Mic monitor test: stock TX input selection (0x0802c358, mask 1: IN3L) + MICBIAS,
- * but the DAC stays routed to HPL/HPR so the result is audible. */
 static const creg_t mic_seq[] = {
     {1, 0x34, 0x04}, {1, 0x36, 0x40},  /* left MICPGA: IN3L+, CM1L- */
     {1, 0x37, 0x00}, {1, 0x39, 0x00},  /* right MICPGA: nothing */
@@ -124,20 +123,15 @@ static const creg_t mic_seq[] = {
     {1, 0x33, 0x60},                    /* MICBIAS on */
 };
 
-/* Stock TX routing (0x0802c358 mask 1 + MICBIAS 0x0802c2b0): mic IN3L -> left MICPGA,
- * HPL/HPR disconnected (speaker silent), LOL/LOR keep the DAC = TX I/Q to the modulator. */
 static const creg_t tx_seq[] = {
-    {1, 0x34, 0x04}, {1, 0x36, 0x40},
-    {1, 0x37, 0x00}, {1, 0x39, 0x00},
+    {1, 0x34, 0x04}, {1, 0x36, 0x40},  /* left MICPGA: IN3L+, CM1L- */
+    {1, 0x37, 0x00}, {1, 0x39, 0x00},  /* right MICPGA: nothing */
     {1, 0x0C, 0x00}, {1, 0x0D, 0x00}, {1, 0x0E, 0x08}, {1, 0x0F, 0x08},
     {1, 0x3B, 0x1E}, {1, 0x3C, 0x00},
     {0, 0x53, 0x00}, {0, 0x54, 0x74},
-    {1, 0x33, 0x60},
+    {1, 0x33, 0x60},                    /* MICBIAS on */
 };
 
-/* data = true: L-D / U-D take the line/data input on IN3R into the right MICPGA, no MICBIAS
- * (stock 0x0802c358 mask 2 + 0x0802c2b0(0)). mic_gain = MIC GAIN -> MICPGA L in 0.5 dB steps
- * (stock 0..30 = 0..15 dB, ours up to 60 = 30 dB; the PGA goes to 95 = 47.5 dB). */
 void codec_route_tx(bool data, uint8_t mic_gain)
 {
     run(tx_seq, sizeof tx_seq / sizeof tx_seq[0]);
@@ -155,7 +149,7 @@ void codec_route_tx(bool data, uint8_t mic_gain)
 volatile uint32_t codec_verify_fail;     /* read-back mismatches */
 volatile uint32_t codec_bad_reg;         /* last mismatch: page << 16 | reg << 8 | read */
 
-/* Last value written to (pg, reg) by t[from..n) and then u[0..un), or -1. */
+/* Last value written to (pg, reg), or -1. */
 static int last_val(const creg_t *t, unsigned from, unsigned n, const creg_t *u, unsigned un,
                     uint8_t pg, uint8_t reg)
 {
@@ -169,8 +163,6 @@ static int last_val(const creg_t *t, unsigned from, unsigned n, const creg_t *u,
     return v;
 }
 
-/* Read back every register init_seq + rx_seq wrote (its last value; p0 r1 = self-clearing software
- * reset skipped). Stock never checks. */
 static int verify(void)
 {
     const creg_t *t[2] = {init_seq, rx_seq};
@@ -214,10 +206,6 @@ static int rd(uint8_t pg, uint8_t reg, uint8_t *v)
     return i2c_write_read(I2C_BUS2, CODEC_ADDR, &reg, 1, v, 1) < 0 ? -1 : 0;
 }
 
-/* One attempt (G106 OPEN 1.0.5): reset released, init + RX routing written and read back, then
- * wait (1 s) until the codec reports both ADCs (P0 R36 bits 6, 2) and both DACs (P0 R37 bits 7, 3)
- * powered, then up to 2.5 s for the HPL / HPR gain-applied flags (P1 R63 bits 7, 6; a timeout
- * there is not an error). Returns CODEC_ERR_*; the caller restarts the whole audio path. */
 int codec_init(void)
 {
     codec_hold_reset();
@@ -258,7 +246,7 @@ void codec_route_mic_monitor(void)
     run(mic_seq, sizeof mic_seq / sizeof mic_seq[0]);
 }
 
-/* Stock (0x0802c228 with mask 1) changes only HPL; HPR stays at its init gain (0 dB). */
+/* Stock (0x0802c228 with mask 1) changes only HPL. */
 void codec_hp_gain(int db)
 {
     uint8_t v = db < -6 ? 0x40 : (uint8_t)((db > 29 ? 29 : db) & 0x3F);

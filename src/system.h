@@ -1,3 +1,4 @@
+/* System clock setup. */
 #ifndef SYSTEM_H
 #define SYSTEM_H
 

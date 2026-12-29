@@ -1,3 +1,4 @@
+/* Emergency frequencies table. */
 #include "emerg.h"
 #include "settings.h"   /* MODE_* only */
 

@@ -1,9 +1,4 @@
-/* LCD wiring (reversed from stock lcd init @0x080259c8 / DMA pump @0x08025abc):
- *   PB3  SPI1_SCK (AF5)      PB5  SPI1_MOSI (AF5)
- *   PB4  CS, active low      PD2  CD/A0: 0 = command, 1 = data
- *   PA12 RST, active low (kept high, as stock does; reset via command 0xE2)
- *   PC11 backlight (stock toggles it with a key and clears it on power-off)
- * SPI mode 0, MSB first, 84 MHz / 8 = 10.5 MHz. */
+/* 128x64 LCD driver (UC1609-family command set) on SPI1. */
 #include "stm32f4.h"
 #include "system.h"
 #include "display.h"
@@ -45,7 +40,7 @@ static void spi_wait_idle(void)
 static void spi_send(const uint8_t *p, unsigned n)
 {
     while (n--) {
-        while (!(SPI1->SR & (1u << 1)))
+        while (!(SPI1->SR & (1u << 1)))    /* TXE */
             ;
         *(volatile uint8_t *)&SPI1->DR = *p++;
     }
@@ -136,7 +131,7 @@ void lcd_pixel(int x, int y, bool on)
 {
     if ((unsigned)x >= LCD_W || (unsigned)y >= LCD_H)
         return;
-    x = LCD_W - 1 - x;      /* mapping 0xC7 puts column 0 on the right edge; stock mirrors too */
+    x = LCD_W - 1 - x;
     if (on)
         fb[y >> 3][x] |= 1u << (y & 7);
     else

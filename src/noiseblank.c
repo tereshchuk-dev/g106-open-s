@@ -1,13 +1,4 @@
-/* Own impulse noise blanker, see noiseblank.h.
- *
- * Works on the 48 kHz front-end I/Q, before the decimation: an impulse is usually a handful of
- * samples wide, so it has to be caught at the full rate. The envelope is e = |I| + |Q|; the slow
- * estimate env follows the signal between impulses:
- *  - e > env * k starts a window of NB_MIN samples (first sample counted) and blanks it;
- *  - the window blanks at once (left samples to go), and extends itself to NB_MIN again while
- *    the impulse is still above the threshold, but the whole window never grows past NB_MAX;
- *  - otherwise env approaches e with the time constant 1 / 0.002 = 500 samples (10.4 ms).
- * Level 0 sets k = 0: the blanker is off and costs one compare per sample. */
+/* Impulse noise blanker on the 48 kHz front-end I/Q. */
 #include <math.h>
 #include "noiseblank.h"
 

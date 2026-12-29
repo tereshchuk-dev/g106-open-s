@@ -1,4 +1,4 @@
-/* Own CW decoder, see cwdec.h. Runs in the main loop (500 frames/s, a few dozen float ops each). */
+/* CW (Morse) decoder, see cwdec.h. */
 #include <string.h>
 #include "cwdec.h"
 #include "fastmath.h"
@@ -14,8 +14,6 @@
 #define WARM_FRAMES  (50 / CWDEC_FRAME_MS)
 #define CARRIER      (1500 / CWDEC_FRAME_MS)    /* longer marks = a carrier, not an element */
 
-/* ITU Morse; the prosigns that collide with punctuation are shown as prosigns (<AR> = "+",
- * <KN> = "(", <AS> = "&"), <BT> as "=". */
 static const struct { const char *pat, *txt; } morse[] = {
     {".-", "A"}, {"-...", "B"}, {"-.-.", "C"}, {"-..", "D"}, {".", "E"}, {"..-.", "F"},
     {"--.", "G"}, {"....", "H"}, {"..", "I"}, {".---", "J"}, {"-.-", "K"}, {".-..", "L"},
@@ -36,7 +34,7 @@ static float box[BOX_N], noise_db, peak_db;
 static unsigned box_pos;
 static int warm;                    /* frames since reset (detector warm-up) */
 static bool raw, mark;
-static int run, pend;               /* frames in the current key state; frames of a pending change */
+static int run, pend;
 static int level;                   /* 0 = AUTO */
 /* timing */
 static uint16_t hist[HIST_N], gaps[GAP_N];
@@ -98,8 +96,6 @@ static char last_char(void)
     return text_n ? text[(text_head + CWDEC_TEXT_N - 1) % CWDEC_TEXT_N] : ' ';
 }
 
-/* Gap thresholds. With dot = u + b and element gap = u - b (b = detector bias): element / char
- * gap boundary 2u - b, char / word gap boundary 5u - b. */
 static float char_thr(void)
 {
     return 0.5f * dot_f + 1.5f * esp_f;
@@ -111,7 +107,7 @@ static float word_thr(void)
     return wsplit > w ? wsplit : w;
 }
 
-/* Two-means split of v[0..n): low / high cluster means; false if all values are alike. */
+/* Two-means split of v[0..n): low / high cluster means. */
 static bool split2(const uint16_t *v, int n, float ratio, float *lo, float *hi)
 {
     if (n < 2)
@@ -203,9 +199,6 @@ static void space_end(int len)
         esp_f += (len - esp_f) * 0.25f;
         esp_f = clampf(esp_f, 0.3f * dot_f, 2.0f * dot_f);
     } else if (seen_mark && len < 60.0f * 0.5f * (dot_f + esp_f)) {
-        /* Word threshold 5/3 of the character gap (3 : 5 : 7), taken as the median of the recent
-         * character / word gaps: character gaps are the majority in any text, pauses between
-         * overs are outliers; follows Farnsworth spacing too */
         gaps[gap_pos] = (uint16_t)len;
         gap_pos = (gap_pos + 1) % GAP_N;
         if (gap_n < GAP_N)
@@ -245,7 +238,7 @@ static void key(bool on)
     }
     if (mark) {
         idle = 0;
-    } else {
+    } else {                    /* only dots or only dashes lately: keep the split */
         if (idle < IDLE_FRAMES)
             idle++;
         if (nel && run >= char_thr())
@@ -260,8 +253,6 @@ static void key(bool on)
 
 void cwdec_feed(float p)
 {
-    /* moving average over ~0.2 dot: unlike a one-pole low-pass its decay does not depend on
-     * the signal-to-noise ratio (a one-pole stretched strong marks by tens of ms) */
     if (!warm)
         for (int i = 0; i < BOX_N; i++)
             box[i] = p;
@@ -275,14 +266,12 @@ void cwdec_feed(float p)
     float db = 3.0103f * fast_log2(s / n + 1e-30f);
     if (!warm)
         noise_db = peak_db = db;
-    /* noise: mean level in the spaces (falls fast); while marking it only creeps up (2 s), so
-     * a detector stuck on noise frees itself. Fast tracking during the first 50 ms. */
     if (warm < WARM_FRAMES) {
         warm++;
         noise_db += (db - noise_db) * 0.2f;
     } else if (!raw) {
         noise_db += (db - noise_db) * (db < noise_db ? 0.05f : 0.02f);
-    } else {
+    } else {                    /* only dots or only dashes lately: keep the split */
         noise_db += (db - noise_db) * (db < noise_db ? 0.05f : 0.001f);
     }
     /* signal peak: fast attack, follows fading during marks, decays 5 dB/s in spaces */
@@ -300,9 +289,7 @@ void cwdec_feed(float p)
     if (level) {
         thr = noise_db + level;
         hyst = 1.0f;
-    } else {
-        /* 6 dB under the peak (room for fading; the moving average lengthens the marks by only
-         * ~1/2 of its length), at 0.7 x SNR for weak signals; hysteresis on the falling edge */
+    } else {                    /* only dots or only dashes lately: keep the split */
         float snr = peak_db - noise_db;
         gate = snr >= CWDEC_AUTO_SNR;
         float up = snr - 6.0f > 0.7f * snr ? snr - 6.0f : 0.7f * snr;

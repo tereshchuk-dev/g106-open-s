@@ -1,5 +1,4 @@
-/* Emergency frequencies screen data: a non-erasable (const, in ROM) table. First 14 rows: the
- * Russian emergency block (РАС / ЦРЦ / СИ-БИ), then the international GMDSS / distress set. */
+/* Emergency frequencies table. */
 #ifndef EMERG_H
 #define EMERG_H
 

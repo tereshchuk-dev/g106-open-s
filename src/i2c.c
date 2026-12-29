@@ -1,3 +1,4 @@
+/* Polled I2C master, 100 kHz. */
 #include <stdbool.h>
 #include "stm32f4.h"
 #include "system.h"
@@ -114,21 +115,15 @@ static int fail(int bus)
     i2c_last[bus][0] = i2c->CR1;
     i2c_last[bus][1] = i2c->SR1;
     i2c_last[bus][2] = i2c->SR2;
-    /* Always a full reset: SWRST drops a pending START/STOP (a STOP requested on an idle bus is
-     * never executed and blocks every later START - the "LO stops following the dial" hang) and
-     * bus_recover() frees a slave that holds SDA. */
     i2c_init(bus);
     return -1;
 }
 
-/* Request a STOP and wait until the hardware has executed it (CR1.STOP clears). RM0090: CR1 must
- * not be written while STOP/START is pending - the next transaction's read-modify-write of CR1
- * could write a STOP back that the hardware has just cleared. */
 static bool stop(I2C_TypeDef *i2c)
 {
     i2c->CR1 |= CR1_STOP;
     uint32_t t0 = millis();
-    while (i2c->CR1 & CR1_STOP)
+    while (i2c->CR1 & CR1_STOP)         /* see stop() */
         if (millis() - t0 > TIMEOUT_MS)
             return false;
     return true;
@@ -194,7 +189,7 @@ int i2c_write_read(int bus, uint8_t addr, const uint8_t *w, unsigned wlen, uint8
     bool last = rlen == 1;
     if (last)
         i2c->CR1 &= ~CR1_ACK;
-    (void)i2c->SR2;
+    (void)i2c->SR2;                     /* clear ADDR */
     if (last)
         i2c->CR1 |= CR1_STOP;
 
