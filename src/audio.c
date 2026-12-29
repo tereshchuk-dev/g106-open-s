@@ -815,8 +815,7 @@ void audio_set_hum(int mode)
 void audio_set_auto(int on)
 {
     auto_on = on;
-    if (!on)
-        auto_armed = false;
+    auto_armed = false;
 }
 
 void audio_auto_tune(float hz)

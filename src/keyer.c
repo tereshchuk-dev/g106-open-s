@@ -182,6 +182,7 @@ void keyer_send(const char *text)
 {
     __disable_irq();
     strncpy(msg, text, KEYER_TEXT_MAX);
+    msg[KEYER_TEXT_MAX] = 0;
     msg_pos = 0;
     msg_el = "";
     on_cnt = gap_cnt = 0;

@@ -15,6 +15,9 @@ void nb_set_level(nb_t *n, int level)
 {
     if (level <= 0) {
         n->k = 0;
+        n->left = 0;
+        n->env = 0;
+        n->age = 0;
         return;
     }
     if (level > NB_LEVEL_MAX)

@@ -40,7 +40,8 @@ float auto_notch_feed(auto_notch_t *s, const float *spec, int n, int sign)
         }
         s->silence = 0;
     } else {
-        s->silence++;
+        if (s->silence < 0xFFFFu)
+            s->silence++;
         if (s->silence > AN_RELEASE && s->hz > 0.0f) {
             s->hz = 0.0f;
             s->cnt = 0;
