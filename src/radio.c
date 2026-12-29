@@ -1016,9 +1016,9 @@ static void band_step(int dir)
         next = ham_slots[((idx + dir) % 11 + 11) % 11];
     }
     band_slots[slot] = *cur();
+    if (band_slots[next].freq < F_MIN || band_slots[next].freq > F_MAX || band_slot_of(band_slots[next].freq) != next)
+        band_slots[next].freq = band_slot_default(next);
     vfo_t v = band_slots[next];
-    if (v.freq < F_MIN || v.freq > F_MAX || band_slot_of(v.freq) != next)
-        v.freq = band_slot_default(next);
     if (v.freq == band_slot_default(next))      /* never tuned: no mode of the user's to keep */
         v.mode = auto_mode_for(0, v.freq, v.mode);
     step_carry(cur()->mode, v.mode);
