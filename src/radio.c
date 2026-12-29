@@ -167,6 +167,7 @@ static const setting_t set_notch_q = {NOTCH_Q_MIN, NOTCH_Q_MAX, "NOTCH Q:", "%d"
 /* Own impulse noise blanker (noiseblank.c). */
 static const setting_t set_nb = {0, 1, "NB:", NULL, onoff_names, onoff_names_ru, &nb_on, 1, ST_OWN};
 static const setting_t set_nb_level = {1, NB_LEVEL_MAX, "NB LEVEL:", "%d", NULL, NULL, &nb_level, 1, ST_OWN};
+static const setting_t set_hum = {0, 1, "HUM 50 Hz:", NULL, onoff_names, onoff_names_ru, &hum_notch, 1, ST_OWN};
 static const setting_t set_scan_dwell = {SCAN_DWELL_MIN, SCAN_DWELL_MAX, "SCAN TIME:", "%M", NULL, NULL, &scan_dwell_ms, 2, ST_OWN};
 static const setting_t set_scan_level = {0, SCAN_LEVEL_MAX, "SCAN LEVEL:", "%a", NULL, NULL, &scan_level, 1, ST_OWN};
 /* Own: band scan range (bandplan.c bandscan_*, stored as index). */
@@ -525,6 +526,12 @@ static void apply_nb(void)
     audio_set_nb(nb_on ? nb_level : 0);
 }
 
+/* Automatic 50 Hz mains hum notch: every RX mode, own block v28. */
+static void apply_hum(void)
+{
+    audio_set_hum(hum_notch);
+}
+
 static void apply_mode(void)
 {
     static const int demod[MODE_COUNT] = {AUDIO_LSB, AUDIO_LSB, AUDIO_USB, AUDIO_USB,
@@ -536,6 +543,7 @@ static void apply_mode(void)
     apply_rx_eq();
     apply_nr();
     apply_notch();
+    apply_hum();
     apply_nb();
     apply_freq();                       /* LO offset depends on the mode */
 }
@@ -1547,6 +1555,8 @@ static void setting_set(const setting_t *s, int v)
         apply_notch();
     if (s == &set_nb || s == &set_nb_level)
         apply_nb();
+    if (s == &set_hum)
+        apply_hum();
     if ((s == &set_auto_mode || s == &set_region) && !memory_mode() && !txing)
         radio_set_mode(auto_mode_for(0, cur()->freq, cur()->mode));
     if (s == &set_cw_tone || s == &set_key_speed || s == &set_key_mode || s == &set_iambic ||
@@ -2204,6 +2214,7 @@ static const mitem_t mi_rx[] = {
     {L("NOTCH Q", "ДОБР. РЕЖ."), MI_SET, &set_notch_q},
     {L("NOISE BLANKER", "ШУМОПОД. ИМП."), MI_SET, &set_nb},
     {L("NB LEVEL", "УР. NB"), MI_SET, &set_nb_level},
+    {L("HUM 50 Hz", "СЕТЬ 50 Гц"), MI_SET, &set_hum},
     {L("PREAMP", "УВЧ"), MI_PREAMP, NULL},
 };
 static const mcat_t cat_rx = MCAT("RECEIVE", "ПРИЁМ", mi_rx);

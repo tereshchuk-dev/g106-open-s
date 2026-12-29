@@ -163,6 +163,7 @@ int settings_save_param2(void)
 #define OWN_MAGICQ  0x51504F47u
 #define OWN_MAGICR  0x52504F47u
 #define OWN_MAGICS  0x53504F47u
+#define OWN_MAGICT  0x54504F47u     /* v28: + 50 Hz hum notch */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;
@@ -215,10 +216,11 @@ typedef struct {
     uint8_t pad27;
     uint32_t crc2;              /* v26: word 19, CRC over 19 words */
     uint8_t scan_band;          /* v27: band scan range, index into bandscan_* (bandplan.h) */
-    uint8_t pad28[3];
+    uint8_t hum_notch;          /* v28: 50 Hz mains hum notch on / off (v27: pad, 0) */
+    uint8_t pad28[2];
     uint32_t crc3;              /* v27: word 21, CRC over 21 words */
 } own_block_t;
-_Static_assert(sizeof(own_block_t) == 88, "own block = 88 bytes (v27)");
+_Static_assert(sizeof(own_block_t) == 88, "own block = 88 bytes (v28)");
 _Static_assert(__builtin_offsetof(own_block_t, crc_v11) == 28, "v1..v11 layout");
 _Static_assert(__builtin_offsetof(own_block_t, crc) == 60, "v12..v25 crc word 15");
 _Static_assert(__builtin_offsetof(own_block_t, crc2) == 76, "v26 crc2 word 19");
@@ -263,6 +265,7 @@ uint16_t scan_dwell_ms;    /* v26: 200..2000 ms */
 uint8_t scan_hold_s, scan_level;
 uint8_t scan_mask[7];    /* v26: 50 bits, 1 = channel in scan */
 uint8_t scan_band;    /* v27: band scan range, index into bandscan_* (bandplan.h) */
+uint8_t hum_notch;    /* v28: 50 Hz mains hum notch 0 off / 1 on */
 
 /* Memory scan channel mask: 1 = the channel takes part in the scan. */
 bool scan_ch_allowed(int ch)
@@ -405,6 +408,7 @@ static void own_defaults(void)
         scan_mask[k] = 0xFF;
     scan_mask[6] = 0x03;
     scan_band = 3;                              /* 40 m */
+    hum_notch = 1;
 }
 
 /* Stored code of each NFM_DEV_*. */
@@ -412,7 +416,7 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICS, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICT, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
@@ -421,13 +425,14 @@ int settings_save_own(void)
                        band_region, beacon_msg, (uint16_t)beacon_pause, smeter_cal, waterfall,
                        (uint8_t)((notch_on ? 0x80 : 0) | (notch_q & 0x7F)),
                        (uint8_t)((nb_on ? 0x80 : 0) | (nb_level & 0x7F)), 0, (uint16_t)notch_hz, 0,
-                       0, 0, 0, {0}, 0, 0, 0, {0, 0, 0}, 0};     /* crc, v26 fields, v27: scan_band, pad28, crc3 */
+                       0, 0, 0, {0}, 0, 0, 0, 0, {0, 0}, 0};     /* crc, v26 fields, v27: scan_band, v28: hum_notch, pad28, crc3 */
     own.scan_dwell_ms = scan_dwell_ms;
     own.scan_hold_s = scan_hold_s;
     own.scan_level = scan_level;
     memcpy(own.scan_mask, scan_mask, 7);
     own.pad27 = 0;
     own.scan_band = scan_band;
+    own.hum_notch = hum_notch;
     memset(own.pad28, 0, sizeof own.pad28);
     own.crc = crc_words(&own, 15);
     own.crc2 = crc_words(&own, 19);                  /* after crc: covers word 19 too */
@@ -587,7 +592,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v27 = own.magic == OWN_MAGICS && crc_words(&own, 21) == ow[21];
+        bool v28 = own.magic == OWN_MAGICT && crc_words(&own, 21) == ow[21];
+        bool v27 = v28 || (own.magic == OWN_MAGICS && crc_words(&own, 21) == ow[21]);
         bool v26 = v27 || (own.magic == OWN_MAGICR && crc_words(&own, 19) == ow[19]);
         bool v25 = v26 || (own.magic == OWN_MAGICQ && crc_words(&own, 15) == ow[15]);
         bool v24 = v25 || (own.magic == OWN_MAGICP && crc_words(&own, 15) == ow[15]);
@@ -717,6 +723,8 @@ int settings_load(void)
         }
         if (v27)
             scan_band = own.scan_band < bandscan_count() ? own.scan_band : 3;
+        if (v28)
+            hum_notch = own.hum_notch & 1;
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;

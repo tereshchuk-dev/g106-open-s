@@ -109,6 +109,8 @@ void audio_set_nr(int level);
 #define NOTCH_Q_MIN  10
 #define NOTCH_Q_MAX  50
 void audio_set_notch(int on, int hz, int q);
+/* Own: automatic 50 Hz mains hum notch (RBJ band-stop, Q 20). */
+void audio_set_hum(int on);
 void audio_set_nb(int level);
 
 #endif
