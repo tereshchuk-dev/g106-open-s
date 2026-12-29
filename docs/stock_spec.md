@@ -407,12 +407,8 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
   -121 dBm), closes 3 dB below after a hang (NFM 150 ms, SSB 500 ms: SSB has no carrier, the level
   drops between words). The gate is applied in audio.c (`audio_set_sql_gate`, 5 ms ramp at 16 kHz)
   after the NFM de-emphasis / after the SSB AGC; always open in TX.
-- Levels `nfm_sql` (default 16; 9 before own block v23) and `ssb_sql` (default 0 = OFF), master switch `sql_on` (default on,
-  levels kept while off). Own EEPROM block v11 "GOPB" (0x1F00, CRC over 7 words): `ssb_sql`,
-  `sql_on` in the former pad4 bytes; older blocks load as SSB OFF, squelch on.
-- UI: SQL soft key (page 6) edits the level of the current mode (LSB / USB -> SSB SQL, else NFM SQL),
-  the arrow over the S-meter follows the edit; SQL long toggles `sql_on` (popup, stored at once);
-  SETTINGS > RX: SQUELCH (on / off), NFM SQUELCH, SSB SQUELCH.
+- One threshold `sql_thr` 0..30 (own block v31 "GOPW", default 10 = 20 dB above -121 dBm: ~6 dB over the NFM noise reading ~14, ~11 dB over SSB ~9); 0 = OFF; one value for NFM and SSB. Older blocks: on ? (ssb ? ssb : nfm) : 0.
+- UI: SQL soft key edits the threshold; SQL long toggles on/off (last value kept in RAM); SETTINGS > RX: SQUELCH (0 = OFF).
 
 ## Noise reduction (own; stock has none)
 

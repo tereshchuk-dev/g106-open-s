@@ -100,8 +100,10 @@ extern uint8_t rx_eq[3];
 extern uint8_t comp_level;
 extern uint8_t mic_gain;
 extern uint8_t agc_mode;
-/* Own: squelch threshold, S-meter scale 0..30, 0 = off (own block v31, default SQL_DEFAULT). */
-#define SQL_DEFAULT 16
+/* Own: squelch threshold, S-meter scale 0..30, 0 = off (own block v31, default SQL_DEFAULT).
+ * 10 -> opens at 2*10 = 20 (S-meter scale; -121 dBm at 0, so 20 = -101 dBm): +6 dB over the NFM
+ * noise reading (14), +11 dB over SSB (9); closes at 17, still above the NFM noise 14. */
+#define SQL_DEFAULT 10
 extern uint8_t sql_thr;
 /* Own setting: LCD contrast level 0..CONTRAST_MAX. */
 #define CONTRAST_MAX   20
