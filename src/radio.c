@@ -256,8 +256,8 @@ static void apply_contrast(void)
     lcd_contrast(0x38 + 2 * (lcd_contrast_lvl - CONTRAST_STOCK));
 }
 
-static const char *const mode_names[MODE_COUNT] = {"LSB", "L-D", "USB", "U-D", "CW ", "CWR",
-                                                   "NFM", "AM "};
+static const char *const mode_names[MODE_COUNT] = {"LSB", "L-D", "USB", "U-D", "CW", "CWR",
+                                                   "NFM", "AM"};
 /* Stock mode table 0x08038a54 disables CWR and NFM for the MODE key; NFM is ours. */
 static const bool mode_enabled[MODE_COUNT] = {1, 1, 1, 1, 1, 0, 1, 1};
 
@@ -1289,6 +1289,11 @@ static void draw_smeter_at(int y0)
             lcd_pixel(25 + sql + dx, y0 - 2, true);
         lcd_pixel(25 + sql, y0 - 1, true);
     }
+    /* own: scale ticks above the bar (S3, S5, S7, S9 = 25 + 12/24/36/48) */
+    lcd_pixel(37, y0 - 1, true);
+    lcd_pixel(49, y0 - 1, true);
+    lcd_pixel(61, y0 - 1, true);
+    lcd_pixel(73, y0 - 1, true);
 
     char t[8];
     if (shown < 1)
@@ -1337,7 +1342,7 @@ static void audio_band(float *lo, float *hi)   /* полоса приёма по
         static const int cw_bw[3] = {50, 250, 500};
         float w = (float)cw_bw[stock_settings.cw_filter];
         if (w < 100) w = 100;
-        float c = m == MODE_CW ? (float)stock_settings.cw_tone : -(float)stock_settings.cw_tone;
+        float c = (float)stock_settings.cw_tone;
         float a = c - 0.5f * w, b = c + 0.5f * w;
         if (a < 50) a = 50;
         if (m == MODE_CW) { *lo = a; *hi = b; } else { *lo = -b; *hi = -a; }
@@ -1367,7 +1372,6 @@ static void draw_passband(void)
     lcd_hline(xl, xr, 50, true);
     for (int y = 50; y < 64; y++) { lcd_pixel(xl, y, true); lcd_pixel(xr, y, true); }
 
-    int m = cur()->mode, v;
     int32_t lof = (int32_t)cur()->freq + lo_offset();
     float half = 240000.0f / scope_zoom;             /* = 48000 / zoom / 2 */
     float fl = (float)lof - half, fr = (float)lof + half;
@@ -1376,23 +1380,15 @@ static void draw_passband(void)
     fmt_edge(r, sizeof r, (int32_t)(fr >= 0 ? fr + 0.5f : fr - 0.5f));
     int lw = lcd_text_width(&font6, l);
     int rw = lcd_text_width(&font6, r);
-    if (m == MODE_CW || m == MODE_CWR) { static const int cb[3] = {50, 250, 500}; v = cb[stock_settings.cw_filter]; }
-    else if (m == MODE_LSB || m == MODE_USB) v = filt_hi[FILT_SSB] * 100;
-    else if (m == MODE_LD || m == MODE_UD) v = filt_hi[FILT_DATA] * 100;
-    else if (m == MODE_AM) v = filt_hi[FILT_AM] * 100;
-    else v = filt_hi[FILT_NFM] * 100 + nfm_dev_hz[nfm_dev];
-    char s[8];
-    if (v < 1000) snprintf(s, sizeof s, "%d", v);
-    else if (v % 1000 == 0) snprintf(s, sizeof s, "%dk", v / 1000);
-    else snprintf(s, sizeof s, "%.1fk", v / 1000.0);
-    int bw = lcd_text_width(&font6, s);
-    int bx = xr + 3;
-    if (bx + bw > 128 - rw) bx = xl - 3 - bw;
-    if (bx < lw) bx = (xl + xr) / 2 - bw / 2;
-    if (bx < 0) bx = 0;
-    if (bx + bw > 128) bx = 128 - bw;
-    lcd_fill(bx, 58, bx + bw - 1, 63, false);
-    lcd_text_f(&font6, bx, 58, s, false);
+    int step = 1000;
+    while (step < 5000 && step * zoom / 375.0f < 10.0f)
+        step = (step == 1000) ? 2000 : 5000;
+    int32_t a = (int32_t)(lof - half), b = (int32_t)(lof + half);
+    for (int32_t f = (a + step - 1) / step * step; f <= b; f += step) {
+        int x = band_x((float)(f - lof), zoom);
+        lcd_pixel(x, 63, true);
+        lcd_pixel(x, 62, true);
+    }
 
     lcd_fill(0, 58, lw - 1, 63, false);
     lcd_text_f(&font6, 0, 58, l, false);
@@ -1412,14 +1408,26 @@ static void draw_scope(int bottom, int height)
         marker_freq = cur()->freq + rx_offset();
         marker_left = 50;
     }
+    static int pk_c = -1, pk_h;
+    static uint32_t pk_t;
     const uint16_t *raw = spectrum_columns();
+    int mx = 0, mxc = 0;
     for (int c = 0; c < SCOPE_COLS; c++) {
         int v = (int)(raw[c] * 0.2f + scope_state[c] * 0.8f);
         scope_state[c] = v;
         if (v > height)
             v = height;
+        if (v > mx) { mx = v; mxc = c; }
         for (int y = bottom - v; y <= bottom; y++)
             lcd_pixel(c, y, true);
+    }
+    uint32_t now = millis();
+    if (mx >= pk_h) { pk_h = mx; pk_c = mxc; pk_t = now; }
+    else if (pk_h > 0 && now - pk_t > 2500) { pk_h = mx; pk_c = mxc; pk_t = now; }
+    if (pk_h > 0) {
+        int row = bottom - pk_h - 1;
+        if (row < bottom - height) row = bottom - height;
+        lcd_hline(pk_c - 1, pk_c + 1, row, true);
     }
     if (marker_left > 0) {
         marker_left--;
@@ -1713,6 +1721,29 @@ static void commit_setting(const setting_t *s, int value, int orig)
         msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
 }
 
+static void popup(const char *text);
+
+/* Own: value hint after the setting editor closes (ZOOM kHz span, CW tone/filter, RX high cut). */
+static char popup_buf[28];
+static void edit_hint(const setting_t *s)
+{
+    if (s == &set_zoom) {
+        int khz = (int)(480.0f / (scope_zoom / 10.0f) + 0.5f);
+        snprintf(popup_buf, sizeof popup_buf, TR("ZOOM %d kHz", "МАСШТАБ %d кГц"), khz);
+    } else if (s == &set_cw_tone) {
+        snprintf(popup_buf, sizeof popup_buf, TR("CW TONE %d Hz", "ТОН CW %d Гц"), (int)stock_settings.cw_tone);
+    } else if (s == &set_cw_flt) {
+        static const int cb[3] = {50, 250, 500};
+        snprintf(popup_buf, sizeof popup_buf, TR("CW FILT %d Hz", "ФИЛЬТР CW %d Гц"), cb[stock_settings.cw_filter]);
+    } else if (s >= set_filt && s < set_filt + FILT_COUNT) {
+        int v = setting_get(s);
+        snprintf(popup_buf, sizeof popup_buf, "%s %d.%d %s", s->label, v / 10, v % 10, TR("kHz", "кГц"));
+    } else {
+        return;
+    }
+    popup(popup_buf);
+}
+
 static void close_edit(bool save)
 {
     state = UI_MAIN;
@@ -1721,6 +1752,7 @@ static void close_edit(bool save)
         return;
     }
     commit_setting(edit, edit_value, edit_orig);
+    edit_hint(edit);
 }
 
 /* Value text of a setting. */
