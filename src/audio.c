@@ -1597,9 +1597,9 @@ static void dsp_state_reset(void)
     memset(nr_dline, 0, sizeof nr_dline);
     nr_dpos = 0;
     cessb_reset();
-    memset(&nt_bq, 0, sizeof nt_bq);
-    memset(&hum_bq, 0, sizeof hum_bq);
-    memset(&auto_bq, 0, sizeof auto_bq);
+    nt_bq.x1 = nt_bq.x2 = nt_bq.y1 = nt_bq.y2 = 0;
+    hum_bq.x1 = hum_bq.x2 = hum_bq.y1 = hum_bq.y2 = 0;
+    auto_bq.x1 = auto_bq.x2 = auto_bq.y1 = auto_bq.y2 = 0;
     nb_reset(&nb);
     nb_set_level(&nb, nb_level);                /* settings from the main loop */
 }
