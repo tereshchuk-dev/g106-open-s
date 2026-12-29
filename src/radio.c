@@ -1351,10 +1351,10 @@ static void audio_band(float *lo, float *hi)   /* полоса приёма по
     *hi = lsb ? -(float)low_cut_hz : h;
 }
 
-static void fmt_edge(char *b, size_t n, int32_t f)   /* 7.076.0 */
+static void fmt_edge(char *b, size_t n, int32_t f)   /* 7.076 */
 {
-    int32_t f10 = (f + 50) / 100;
-    snprintf(b, n, "%d.%03d.%d", (int)(f10 / 10000), (int)((f10 % 10000) / 10), (int)(f10 % 10));
+    int32_t fk = (f + 500) / 1000;
+    snprintf(b, n, "%d.%03d", (int)(fk / 1000), (int)(fk % 1000));
 }
 
 static void draw_passband(void)
@@ -1368,6 +1368,14 @@ static void draw_passband(void)
     for (int y = 50; y < 64; y++) { lcd_pixel(xl, y, true); lcd_pixel(xr, y, true); }
 
     int m = cur()->mode, v;
+    int32_t lof = (int32_t)cur()->freq + lo_offset();
+    float half = 240000.0f / scope_zoom;             /* = 48000 / zoom / 2 */
+    float fl = (float)lof - half, fr = (float)lof + half;
+    char l[12], r[12];
+    fmt_edge(l, sizeof l, (int32_t)(fl >= 0 ? fl + 0.5f : fl - 0.5f));
+    fmt_edge(r, sizeof r, (int32_t)(fr >= 0 ? fr + 0.5f : fr - 0.5f));
+    int lw = lcd_text_width(&font6, l);
+    int rw = lcd_text_width(&font6, r);
     if (m == MODE_CW || m == MODE_CWR) { static const int cb[3] = {50, 250, 500}; v = cb[stock_settings.cw_filter]; }
     else if (m == MODE_LSB || m == MODE_USB) v = filt_hi[FILT_SSB] * 100;
     else if (m == MODE_LD || m == MODE_UD) v = filt_hi[FILT_DATA] * 100;
@@ -1379,23 +1387,15 @@ static void draw_passband(void)
     else snprintf(s, sizeof s, "%.1fk", v / 1000.0);
     int bw = lcd_text_width(&font6, s);
     int bx = xr + 3;
-    if (bx + bw > 98) bx = xl - 3 - bw;
-    if (bx < 29) bx = (xl + xr) / 2 - bw / 2;
+    if (bx + bw > 128 - rw) bx = xl - 3 - bw;
+    if (bx < lw) bx = (xl + xr) / 2 - bw / 2;
     if (bx < 0) bx = 0;
     if (bx + bw > 128) bx = 128 - bw;
     lcd_fill(bx, 58, bx + bw - 1, 63, false);
     lcd_text_f(&font6, bx, 58, s, false);
 
-    int32_t lof = (int32_t)cur()->freq + lo_offset();
-    float half = 240000.0f / scope_zoom;             /* = 48000 / zoom / 2 */
-    float fl = (float)lof - half, fr = (float)lof + half;
-    char l[12], r[12];
-    fmt_edge(l, sizeof l, (int32_t)(fl >= 0 ? fl + 0.5f : fl - 0.5f));
-    fmt_edge(r, sizeof r, (int32_t)(fr >= 0 ? fr + 0.5f : fr - 0.5f));
-    int lw = lcd_text_width(&font6, l);
     lcd_fill(0, 58, lw - 1, 63, false);
     lcd_text_f(&font6, 0, 58, l, false);
-    int rw = lcd_text_width(&font6, r);
     lcd_fill(128 - rw, 58, 127, 63, false);
     lcd_text_f(&font6, 128 - rw, 58, r, false);
 }
