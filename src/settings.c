@@ -291,12 +291,15 @@ void settings_default_keys(int set)
     static const uint8_t def[KEYSET_COUNT][KEY_SLOTS] = {
         [KEYSET_PHONE] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_FILT, FN_NR, FN_SQL, FN_AGC,
                           FN_MG, FN_COMP, FN_CESSB, FN_TXP,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
-                          FN_LCUT, FN_DIS, FN_WFM, FN_SETT},
+                          FN_LCUT, FN_DIS, FN_WFM, FN_SETT,
+                          FN_EMERG, FN_NONE, FN_NONE, FN_NONE},
         [KEYSET_CW] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_CWF, FN_CWT, FN_KS, FN_QSK,
                        FN_MSG, FN_BCN, FN_DEC, FN_NR,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
-                       FN_TXP, FN_DIS, FN_WFM, FN_SETT},
+                       FN_TXP, FN_DIS, FN_WFM, FN_SETT,
+                       FN_EMERG, FN_NONE, FN_NONE, FN_NONE},
         [KEYSET_DATA] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_FILT, FN_AGC, FN_LCUT, FN_TXP,
-                         FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,  FN_NONE, FN_DIS, FN_WFM, FN_SETT},
+                         FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,  FN_NONE, FN_DIS, FN_WFM, FN_SETT,
+                         FN_EMERG, FN_NONE, FN_NONE, FN_NONE},
     };
     memcpy(soft_keys[set], def[set], KEY_SLOTS);
 }
@@ -319,6 +322,16 @@ static void load_keys(void)
     for (int s = 0; s < KEYSET_COUNT; s++)
         for (int k = 0; k < KEY_SLOTS; k++)
             soft_keys[s][k] = b.fn[s][k] < FN_COUNT ? b.fn[s][k] : FN_NONE;
+    /* Migration: old blocks had page 6 (slots 20..23) empty in all sets.
+       Give it the default FN_EMERG so АВАРИИ shows up without a reset. */
+    bool page6_empty = true;
+    for (int s = 0; s < KEYSET_COUNT; s++)
+        for (int k = 20; k < KEY_SLOTS; k++)
+            if (soft_keys[s][k] != FN_NONE)
+                page6_empty = false;
+    if (page6_empty)
+        for (int s = 0; s < KEYSET_COUNT; s++)
+            soft_keys[s][20] = FN_EMERG;
 }
 
 /* CW messages: 64-byte records {0xA5, text[62], sum of the text bytes}. */

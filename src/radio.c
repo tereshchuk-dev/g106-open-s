@@ -2407,7 +2407,6 @@ static const mitem_t mi_sys[] = {
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
     {L("ADC", "АЦП"), MI_ADC, NULL},
-    {L("EMERGENCY", "АВАРИИ"), MI_EMERG, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
 };
 static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
