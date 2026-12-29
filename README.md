@@ -6,7 +6,7 @@
 
 **Detailed fork notes and Linux / Windows flashing guide (Russian): [README_FORK.ru.txt](README_FORK.ru.txt)**
 
-Fork of the [g106-open firmware](https://github.com/He-no3opbc9l/g106-open) (v1.0.0) with own additions: waterfall with a frequency ruler and RX passband marks, centre marker, band scan (11 ranges, 1 kHz step), manual notch, automatic 50 Hz mains hum notch (HUM), impulse noise blanker, ADC screen, emergency frequencies screen, CB (Citizens Band) band with the 40 CEPT channels, band-plan zone labels (CW/DIG/LSB/USB).
+Fork of the [g106-open firmware](https://github.com/He-no3opbc9l/g106-open) (v1.0.0) with own additions: waterfall with a frequency ruler and RX passband marks, centre marker, band scan (11 ranges, 1 kHz step), manual notch, automatic 50/60 Hz mains hum notch (HUM), automatic notch by spectrum (AUTO NOTCH), impulse noise blanker, ADC screen, emergency frequencies screen, CB (Citizens Band) band with the 40 CEPT channels, band-plan zone labels (CW/DIG/LSB/USB).
 
 💬 [Telegram chat](https://t.me/xg_open) · ⚡ [Install the firmware in the browser](https://he-no3opbc9l.github.io/xg-flasher)
 
