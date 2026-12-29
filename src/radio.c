@@ -342,7 +342,7 @@ static void step_carry(int old_mode, int new_mode)
 {
     int a = mode_class(old_mode), b = mode_class(new_mode);
     if (a == b)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     wp.digit[b] = wp.digit[a];
     step_dot = (step_dot & ~(1u << b)) | ((step_dot >> a & 1) << b);
 }
@@ -369,7 +369,7 @@ static void apply_volume(void)
     else
         codec_hp_gain(v ? 28 : -7);
     if (volume_set(pot) < 0) {
-        vol_retry = true;    /* once more after the digipot had time to settle */
+        vol_retry = true;
         vol_retry_at = millis() + 100;
     }
 }
@@ -417,7 +417,7 @@ static void offset_toggle(bool *which)
         rit_ch = wp.mem_ch;
     }
     *which = !*which;
-    if (!offset_on())    /* RIT: the dial does not use the step */
+    if (!offset_on())
         rit_hz = 0;
 }
 
@@ -489,7 +489,7 @@ static void apply_filters(void)
         if (lo < 50.0f)
             lo = 50.0f;
         audio_set_rx_filter(lo, stock_settings.cw_tone + 0.5f * w);
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         audio_set_rx_filter(fg == FILT_NFM ? 300 : 20, filt_hi[fg] * 100.0f);
     }
 }
@@ -569,13 +569,13 @@ static void apply_freq(void)
 static void apply_all(void)
 {
     apply_preamp();
-    apply_mode();                       /* RX routing, demodulator, LO offset */
+    apply_mode();
 }
 
 void radio_set_freq(uint32_t hz)
 {
     cur()->freq = hz < F_MIN ? F_MIN : hz > F_MAX ? F_MAX : hz;
-    apply_freq();                       /* LO offset depends on the mode */
+    apply_freq();
 }
 
 static bool fm_channels_changed;
@@ -603,7 +603,7 @@ void radio_power_off(void)
     radio_tx_stop();
     radio_save();
     fm_mute(true);
-    delay_ms(50);                       /* key scans only run since the tick hook was set */
+    delay_ms(50);
     codec_hp_gain(-7);
     codec_hpr_gain(-7);
     board_rf_off_state();
@@ -641,7 +641,7 @@ void radio_set_mode(int m)
 {
     step_carry(cur()->mode, m);
     cur()->mode = m;
-    apply_mode();                       /* RX routing, demodulator, LO offset */
+    apply_mode();
 }
 
 static int auto_mode_for(uint32_t from, uint32_t to, int mode)
@@ -660,7 +660,7 @@ static void memory_recall(int ch)
         step_carry(mem_work.mode, memories[ch].mode);
     wp.mem_ch = ch;
     mem_work = memories[ch];
-    apply_all();                        /* HF filters, LO, demodulator */
+    apply_all();
 }
 
 static int wrap_ch(int ch)
@@ -690,14 +690,14 @@ bool radio_tx_active(void)
 int radio_tx_start(int signal, int power_idx)
 {
     if (txing)
-        return 0;                       /* TX: carrier exactly on the dial frequency */
+        return 0;
     if (state == UI_FM)
         return -1;
     if ((wp.flags & WP_FLAG_SPLIT) && memory_mode()) {      /* stock 0x0802a136: no TX in split + memory */
         static uint32_t last_beep;
         if (!last_beep || millis() - last_beep > 1000) {
             last_beep = millis() | 1;
-            beep(523, 100);    /* stock sequence 0x08038a24 */
+            beep(523, 100);
         }
         return -1;
     }
@@ -721,13 +721,13 @@ int radio_tx_start(int signal, int power_idx)
     audio_tx_ramp(signal != AUDIO_TX_CARRIER);     /* CW: the keyer ramps the carrier */
     txing = true;
     dirty = true;
-    return 0;    /* TX: carrier exactly on the dial frequency */
+    return 0;
 }
 
 void radio_tx_stop(void)
 {
     if (!txing)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     audio_tx_ramp(false);
     delay_ms(15);
     pin(GPIOC, 5, false);               /* PA off */
@@ -769,7 +769,7 @@ void radio_set_vfo(int v, uint32_t freq, int mode)
         p->mode = mode;
     }
     if (!memory_mode() && p == cur())
-        apply_mode();    /* RX routing, demodulator, LO offset */
+        apply_mode();
     dirty = true;
 }
 
@@ -783,7 +783,7 @@ void radio_select_vfo(int v)
 {
     wp.cur_vfo = v < 0 ? !wp.cur_vfo : v & 1;
     if (!memory_mode())
-        apply_all();    /* HF filters, LO, demodulator */
+        apply_all();
     dirty = true;
 }
 
@@ -843,7 +843,7 @@ int radio_volume(void)
 void radio_set_volume(int v)
 {
     wp.volume = v < 0 ? 0 : v > 46 ? 46 : v;
-    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
+    apply_volume();
     dirty = true;
 }
 
@@ -915,14 +915,14 @@ static void apply_settings(void)
     audio_set_agc(agc_mode);
     cwdec_set_level(cw_dec_level);
     apply_keyer();
-    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
+    apply_volume();
     vol_retry = true;                   /* once more after the digipot had time to settle */
     vol_retry_at = millis() + 1000;
     apply_preamp();
     apply_pb0();
     apply_contrast();
     vc_set_ref_cal(freq_cal);
-    apply_all();                        /* HF filters, LO, demodulator */
+    apply_all();
 }
 
 static void draw_msgbox(void);
@@ -931,7 +931,7 @@ static void factory_reset_prompt(void)
 {
     delay_ms(50);                       /* key scans only run since the tick hook was set */
     if ((input_keys_down() & KEY_MODE) != KEY_MODE)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     lcd_backlight(true);
     lcd_clear();
     msgbox_title = TR("FACTORY RESET?", "СБРОС НАСТРОЕК?");
@@ -973,7 +973,7 @@ void radio_init(void)
     rf_init();
     spectrum_init();
     ee_ok = settings_load() == 0;
-    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
+    apply_volume();
     factory_reset_prompt();
     boot_screen();
     audio_i2s_restart();
@@ -990,7 +990,7 @@ static void band_step(int dir)
     if (wp.flags & WP_FLAG_FULLBAND) {
         next = slot + dir;
         next = next < 0 ? 20 : next > 20 ? 0 : next;
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         static const uint8_t ham_slots[11] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 18, 19};
         int idx = slot == 18 ? 9 : slot == 19 ? 10 : (slot - 1) / 2;
         next = ham_slots[((idx + dir) % 11 + 11) % 11];
@@ -1003,7 +1003,7 @@ static void band_step(int dir)
         v.mode = auto_mode_for(0, v.freq, v.mode);
     step_carry(cur()->mode, v.mode);
     *cur() = v;
-    apply_all();                        /* HF filters, LO, demodulator */
+    apply_all();
 }
 
 static void fmt_freq(char *buf, uint32_t f)
@@ -1067,7 +1067,7 @@ static void draw_cwdec(int left)
         int w = lcd_text_width(&font8, t);
         lcd_text_f(&font8, 127 - w, 31, t, cwdec_key());
         right = 127 - w - 3;
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         right = 83;
     }
     int n = cwdec_text(t, (right - left + 1) / 6);
@@ -1077,7 +1077,7 @@ static void draw_cwdec(int left)
 static int sql_level(void)
 {
     if (!sql_on)
-        return 0;                       /* TX: carrier exactly on the dial frequency */
+        return 0;
     int m = cur()->mode;
     return m == MODE_NFM ? nfm_sql * 2 : m == MODE_LSB || m == MODE_USB ? ssb_sql * 2 : 0;
 }
@@ -1116,7 +1116,7 @@ static void meter_band(float *lo, float *hi)
         float c = m == MODE_CW ? stock_settings.cw_tone : -stock_settings.cw_tone;
         *lo = c - cw_half[stock_settings.cw_filter];
         *hi = c + cw_half[stock_settings.cw_filter];
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     float h = filt_hi[fg] * 100.0f;
     if (m == MODE_AM || m == MODE_NFM) {
@@ -1124,7 +1124,7 @@ static void meter_band(float *lo, float *hi)
             h += nfm_dev_hz[nfm_dev];                   /* Carson */
         *lo = -100 - h;                                 /* the LO is 100 Hz above the carrier */
         *hi = -100 + h;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     float l = low_cut_hz > METER_LO_MIN ? low_cut_hz : METER_LO_MIN;
     bool lsb = m == MODE_LSB || m == MODE_LD;
@@ -1148,7 +1148,7 @@ static void draw_smeter_at(int y0)
     } else if (smeter_hold == 0) {
         smeter_peak = 0;
         shown = lvl;
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         smeter_hold--;
         shown = smeter_peak;
     }
@@ -1220,7 +1220,7 @@ static void audio_band(float *lo, float *hi)   /* полоса приёма по
         float a = c - 0.5f * w, b = c + 0.5f * w;
         if (a < 50) a = 50;
         if (m == MODE_CW) { *lo = a; *hi = b; } else { *lo = -b; *hi = -a; }
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     float h = filt_hi[fg] * 100.0f;
     if (m == MODE_AM) { *lo = -100 - h; *hi = -100 + h; return; }
@@ -1440,15 +1440,15 @@ static void csn_close(void)
 {
     if (csn_msg >= 0) {                 /* back to the message list, which keeps menu_back */
         state = UI_MSG;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     state = menu_back ? UI_MENU : UI_MAIN;
-    menu_back = false;    /* opened from the soft key, not from the menu */
+    menu_back = false;
 }
 
 static void csn_key(int code)
 {
-    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
+    if (code == KEY_F1) {
         csn_close();
     } else if (code == KEY_F2 || code == KEY_F3) {
         if (csn_len > 0)
@@ -1509,7 +1509,7 @@ static void setting_set(const setting_t *s, int v)
         if (txing)
             apply_filters();
         else
-            apply_mode();    /* RX routing, demodulator, LO offset */
+            apply_mode();
     }
     if (s == &set_mic_gain && txing)
         codec_micpga(mic_gain);         /* live while talking from the SETTINGS menu */
@@ -1566,7 +1566,7 @@ static void commit_setting(const setting_t *s, int value, int orig)
 {
     if (value == orig) {
         setting_set(s, orig);
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     setting_set(s, value);
     int err = s->store == ST_SETTINGS ? settings_save_settings()
@@ -1595,18 +1595,18 @@ static void edit_hint(const setting_t *s)
     } else if (s >= set_filt && s < set_filt + FILT_COUNT) {
         int v = setting_get(s);
         snprintf(popup_buf, sizeof popup_buf, "%s %d.%d %s", s->label, v / 10, v % 10, TR("kHz", "кГц"));
-    } else {                            /* three lines of 21 characters, then a cursor */
-        return;                         /* stock: only QUIT and PB0 while seeking */
+    } else {
+        return;
     }
     popup(popup_buf);
 }
 
 static void close_edit(bool save)
 {
-    state = UI_MAIN;    /* any other key leaves */
+    state = UI_MAIN;
     if (!save) {
         setting_set(edit, edit_orig);
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     commit_setting(edit, edit_value, edit_orig);
     edit_hint(edit);
@@ -1694,7 +1694,7 @@ static void open_mc(void)
         ch = memory_find(0, 1);
     if (ch < 0) {
         msgbox(TR("INFO", "ИНФО"), TR("NO VALID MOMOEY!", "ПАМЯТЬ ПУСТА!"));     /* sic, as stock */
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     dlg_ch = ch;
     state = UI_MC;
@@ -1704,12 +1704,12 @@ static void toggle_vm(void)
 {
     if (memory_mode()) {
         wp.flags &= ~WP_FLAG_MEMORY;
-        apply_all();    /* HF filters, LO, demodulator */
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        apply_all();
+        return;
     }
     int ch = memory_find(wp.mem_ch, 1);
     if (ch < 0)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     wp.flags |= WP_FLAG_MEMORY;
     memory_recall(ch);
 }
@@ -1718,7 +1718,7 @@ static void scan_stop(void)
 {
     scan_on = false;
     scan_paused = false;
-    scan_skip = false;    /* left the band of the station we stopped on */
+    scan_skip = false;
     dirty = true;
 }
 
@@ -1735,7 +1735,7 @@ static void scan_set_freq(uint32_t f, uint32_t now)
     uint32_t from = cur()->freq;
     radio_set_freq(f);
     int m = auto_mode_for(from, cur()->freq, cur()->mode);
-    if (m != cur()->mode && !txing)    /* a mode change would reroute the codec in TX */
+    if (m != cur()->mode && !txing)
         radio_set_mode(m);
     scan_at = now + scan_dwell_ms;
     scan_mute_until = now + SCAN_SETTLE_MS;
@@ -1754,7 +1754,7 @@ static void scan_start(bool cont)
     if (f > hi) {
         popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
         dirty = true;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     scan_on = true;
     scan_paused = false;
@@ -1765,7 +1765,7 @@ static void scan_start(bool cont)
 static void scan_toggle(void)
 {
     if (scan_on)
-        scan_stop();    /* any other key leaves the scan screen */
+        scan_stop();
     else
         scan_start(true);
 }
@@ -1774,9 +1774,9 @@ static void scan_next(uint32_t now)
 {
     uint32_t f = cur()->freq + SCAN_STEP;
     if (f > bandscan_hi(scan_band)) {
-        scan_stop();    /* any other key leaves the scan screen */
+        scan_stop();
         popup(TR("END OF BAND", "КОНЕЦ ДИАПАЗОНА"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     scan_set_freq(f, now);
 }
@@ -1793,13 +1793,13 @@ static void scan_store(void)
     }
     if (ch < 0) {
         msgbox(TR("INFO", "ИНФО"), TR("MEMORY FULL", "ПАМЯТЬ ПОЛНА"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     vfo_t rec = *cur();
     rec.flags = (rec.flags & 0x00FF) | 0xAA00;
     if (settings_write_memory(ch, &rec) < 0) {
         msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     snprintf(scan_store_msg, sizeof scan_store_msg, TR("CHANNEL %02d", "КАНАЛ %02d"), ch);
     msgbox(TR("INFO", "ИНФО"), scan_store_msg);
@@ -1808,10 +1808,10 @@ static void scan_store(void)
 static void scan_poll(bool fresh, uint32_t now)
 {
     if (!scan_on)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     if (state != UI_MAIN || txing) {
-        scan_stop();    /* any other key leaves the scan screen */
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        scan_stop();
+        return;
     }
     if ((int32_t)(now - scan_at) < 0) {
         bool above = spectrum_dbm() + 121.0f >= (float)scan_thr();
@@ -1825,7 +1825,7 @@ static void scan_poll(bool fresh, uint32_t now)
                 dirty = true;
             }
         }
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         scan_next(now);
     }
 }
@@ -1853,7 +1853,7 @@ static void open_version(void)
                      ver_i2c[0] ? " " : "NO ", dev[k].name);
     ver_top = 0;
     state = UI_VER;
-    panel_until = 0;    /* the dial turns the offset now, not the page */
+    panel_until = 0;
 }
 
 #define VER_ROWS 5                      /* rows after the title bar (version is in the title) */
@@ -1940,7 +1940,7 @@ static void draw_emerg(void)
         if (i == em_sel) {
             lcd_fill(0, 12 + 9 * r, 123, 12 + 9 * r + 8, true);
             lcd_text_f(&font8, 4, 12 + 9 * r, t, true);
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             lcd_text_f(&font8, 4, 12 + 9 * r, t, false);
         }
     }
@@ -1995,7 +1995,7 @@ static void cal_dial(int d)
     if (cal_row < CAL_AMP) {
         int64_t v = *cal_dc(cal_row) + step;
         *cal_dc(cal_row) = v < -CAL_DC_MAX ? -CAL_DC_MAX : v > CAL_DC_MAX ? CAL_DC_MAX : (int32_t)v;
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         int16_t *p = &stock_settings.tx_iq[cal_band][cal_row - CAL_AMP];
         int64_t v = *p + step;
         *p = v < -CAL_IQ_MAX ? -CAL_IQ_MAX : v > CAL_IQ_MAX ? CAL_IQ_MAX : (int16_t)v;
@@ -2010,7 +2010,7 @@ static void cal_close(bool save)
     if (save) {
         if (settings_save_settings() < 0)
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         stock_settings.tx_dc_i = cal_orig_dc[0];
         stock_settings.tx_dc_q = cal_orig_dc[1];
         stock_settings.tx_iq[cal_band][0] = cal_orig_iq[0];
@@ -2031,13 +2031,13 @@ static bool cal_changed(void)
 static void cal_key(int code, bool lng)
 {
     if (lng)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     if (cal_confirm) {                  /* "SAVE CHANGES?": NO = discard, YES = save, both leave */
         if (code == KEY_F1)
             cal_close(false);
         else if (code == KEY_F4)
             cal_close(true);
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     switch (code) {
     case KEY_TUNE_PUSH:
@@ -2056,7 +2056,7 @@ static void cal_key(int code, bool lng)
         if (cal_changed()) {
             cal_tx = false;
             cal_confirm = true;
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             cal_close(false);
         }
         break;
@@ -2126,11 +2126,11 @@ static void draw_txcal(void)
     }
     lcd_text_f(&font8, x - lcd_text_width(&font8, mag_names[cal_mag]), 1, mag_names[cal_mag], true);
 
-    if (cal_confirm) {                  /* "SAVE CHANGES?": NO = discard, YES = save, both leave */
+    if (cal_confirm) {
         const char *ask = TR("SAVE CHANGES?", "СОХРАНИТЬ?");
         lcd_text_f(&font8, (128 - lcd_text_width(&font8, ask)) / 2, 24, ask, false);
         draw_labels(l_ask);
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     for (int r = 0; r < CAL_ROWS; r++) {
         int y = 11 + 9 * r;
@@ -2151,7 +2151,7 @@ static void draw_txcal(void)
             lcd_text_f(&font8, bx, y + 1, t, true);
             menu_chevron_left(bx - 5, y + 4, false);
             menu_chevron(122, y + 4, false);
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             lcd_text_f(&font8, 124 - w, y + 1, t, on);
         }
     }
@@ -2324,8 +2324,8 @@ static void open_menu_at(int cat)
     menu_cat = cat;
     menu_sub = NULL;
     menu_editing = false;
-    menu_reset_ask = false;    /* NO; TUNE push alone does not confirm */
-    panel_until = 0;    /* the dial turns the offset now, not the page */
+    menu_reset_ask = false;
+    panel_until = 0;
     state = UI_MENU;
 }
 
@@ -2400,7 +2400,7 @@ static void menu_value(const mitem_t *it, char *v, size_t n)
         const setting_t *s = it->arg;
         setting_text(s, menu_editing && s == edit ? edit_value : setting_get(s), v, n);
         trim(v);
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     switch (it->kind) {
     case MI_PREAMP: snprintf(v, n, "%s", cur()->flags & 1 ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ")); break;
@@ -2445,7 +2445,7 @@ static void draw_list_title(const char *text, int pos, int n)
 static void draw_scrollbar_at(int y0, int top, int n, int rows)
 {
     if (n <= rows)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     int h = rows * 9 - 1;
     for (int y = y0; y <= y0 + h; y += 2)
         lcd_pixel(126, y, true);
@@ -2508,7 +2508,7 @@ static void draw_menu_editor(void)
         }
         draw_scrollbar_at(9, menu_ed_top, n, MENU_ROWS);
         draw_menu_footer(TR("CANCEL", "ОТМЕНА"), NULL, NULL, TR("OK", "ОК"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
 
     draw_list_title(tr(it->label), 0, 0);
@@ -2549,7 +2549,7 @@ static void draw_menu(void)
     lcd_clear();
     if (menu_editing) {
         draw_menu_editor();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (menu_reset_ask) {
         draw_list_title(TR("FACTORY RESET", "СБРОС НАСТРОЕК"), 0, 0);
@@ -2558,7 +2558,7 @@ static void draw_menu(void)
         for (int k = 0; k < 3; k++)
             lcd_text_f(&font8, (128 - lcd_text_width(&font8, tr(ask[k]))) / 2, 16 + 11 * k, tr(ask[k]), false);
         draw_menu_footer(TR("NO", "НЕТ"), NULL, NULL, TR("YES", "ДА"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
 
     if (menu_cat < 0) {
@@ -2574,7 +2574,7 @@ static void draw_menu(void)
         }
         draw_scrollbar_at(9, menu_root_top, MENU_CATS, MENU_ROWS);
         draw_menu_footer(TR("EXIT", "ВЫХОД"), NULL, NULL, TR("OPEN", "ОТКР"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
 
     const mcat_t *c = menu_cat_cur();
@@ -2584,7 +2584,7 @@ static void draw_menu(void)
     if (menu_sub) {
         snprintf(t, sizeof t, "%s>%s", tr(menu_cats[menu_cat]->name), tr(c->name));
         draw_list_title(lcd_text_width(&font8, t) <= 98 ? t : tr(c->name), sel + 1, n);
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         draw_list_title(tr(c->name), sel + 1, n);
     }
 
@@ -2600,7 +2600,7 @@ static void draw_menu(void)
         lcd_text_f(&font8, 5, y + 1, tr(it->label), on);
         if (menu_opens(it)) {
             menu_chevron(x1 - 6, y + 4, !on);
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             menu_value(it, v, sizeof v);
             int w = lcd_text_width(&font8, v);
             lcd_text_f(&font8, x1 - 3 - w, y + 1, v, on);
@@ -2636,7 +2636,7 @@ static void draw_keys(bool blink)
         const char *q = TR("DEFAULT KEYS?", "ВЕРНУТЬ ИСХОДНЫЕ?");
         lcd_text_f(&font8, (128 - lcd_text_width(&font8, q)) / 2, 26, q, false);
         draw_menu_footer(TR("NO", "НЕТ"), NULL, NULL, TR("YES", "ДА"));
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     snprintf(t, sizeof t, "%s: %s", tr(set_names[sk_set]), tr(key_fns[soft_keys[sk_set][sk_pos]].name));
     draw_list_title(t, 0, 0);
@@ -2699,7 +2699,7 @@ static void keys_key(int code, bool lng)
 static void keys_dial(int d)
 {
     if (sk_ask)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     uint8_t *fn = &soft_keys[sk_set][sk_pos];
     if (sk_edit)
         *fn = ((*fn + d) % FN_COUNT + FN_COUNT) % FN_COUNT;
@@ -2744,8 +2744,8 @@ static bool msg_send(int i)
     const char *raw = msg_text(i);
     unsigned n = 0;
     settings_read_callsign(call);
-    state = UI_MAIN;    /* any other key leaves */
-    menu_back = false;    /* opened from the soft key, not from the menu */
+    state = UI_MAIN;
+    menu_back = false;
     if (!is_cw(cur()->mode)) {
         popup(TR("ONLY IN CW", "ТОЛЬКО В CW"));
         return false;
@@ -2776,8 +2776,8 @@ static bool msg_send(int i)
 static void beacon_toggle(void)
 {
     if (beacon_on) {
-        msg_stop();    /* own: PTT takes over from a message / the beacon */
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        msg_stop();
+        return;
     }
     beacon_freq = cur()->freq;
     beacon_mode = cur()->mode;
@@ -2788,11 +2788,11 @@ static void beacon_toggle(void)
 static void beacon_poll(uint32_t now)
 {
     if (keyer_sending() && (state != UI_MAIN || !is_cw(cur()->mode)))
-        msg_stop();    /* own: PTT takes over from a message / the beacon */
+        msg_stop();
     if (!beacon_on)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     if (keyer_send_aborted() || state != UI_MAIN || cur()->freq != beacon_freq || cur()->mode != beacon_mode) {
-        msg_stop();    /* own: PTT takes over from a message / the beacon */
+        msg_stop();
         dirty = true;
     } else if (keyer_sending() || txing) {
         beacon_wait = false;
@@ -2845,9 +2845,9 @@ static void msg_key(int code, bool lng)
 {
     if (code == KEY_F1 || (lng && code == KEY_TUNE_PUSH)) {
         state = menu_back ? UI_MENU : UI_MAIN;
-        menu_back = false;              /* opened from the soft key, not from the menu */
+        menu_back = false;
     } else if (lng) {
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     } else if (code == KEY_F2) {
         csn_msg = msg_sel;
         open_csn();
@@ -2871,26 +2871,26 @@ static void menu_activate(void)
     if (menu_cat < 0) {
         menu_cat = menu_root_sel;
         menu_sub = NULL;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     const mitem_t *it = menu_item();
     if (it->kind == MI_SUB) {
         menu_sub = it->arg;
         menu_sub_sel = menu_sub_top = 0;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (it->kind == MI_SET) {
         const setting_t *s = it->arg;
         if (s->names && s->max - s->min == 1) {
             int cur_v = setting_get(s);
             commit_setting(s, cur_v == s->min ? s->max : s->min, cur_v);
-            return;                     /* stock ignores the dial while seeking */
+            return;
         }
         edit = s;
         edit_value = edit_orig = setting_get(s);
         menu_ed_top = 0;
         menu_editing = true;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     switch (it->kind) {
     case MI_PREAMP:
@@ -2923,11 +2923,11 @@ static void menu_activate(void)
         open_version();
         break;
     case MI_SCAN:
-        state = UI_MAIN;                /* any other key leaves */
+        state = UI_MAIN;
         scan_start(false);
         break;
     case MI_SCAN_CONT:
-        state = UI_MAIN;                /* any other key leaves */
+        state = UI_MAIN;
         scan_start(true);
         break;
     case MI_ADC:
@@ -2952,8 +2952,8 @@ static void menu_activate(void)
 static void menu_factory_reset(void)
 {
     if (txing)
-        return;                         /* stock: only QUIT and PB0 while seeking */
-    menu_reset_ask = false;    /* NO; TUNE push alone does not confirm */
+        return;
+    menu_reset_ask = false;
     int rc = settings_factory_reset();
     menu_root_sel = menu_root_top = 0;
     menu_cat = -1;
@@ -2969,20 +2969,20 @@ static void menu_key(int code, bool lng)
 {
     if (menu_reset_ask) {
         if (lng && code == KEY_F1) {
-            menu_reset_ask = false;     /* NO; TUNE push alone does not confirm */
-            state = UI_MAIN;    /* any other key leaves */
+            menu_reset_ask = false;
+            state = UI_MAIN;
         } else if (code == KEY_F1 || (lng && code == KEY_TUNE_PUSH)) {
             menu_reset_ask = false;     /* NO; TUNE push alone does not confirm */
         } else if (!lng && code == KEY_F4) {
             menu_factory_reset();
         }
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (lng) {
         if (code == KEY_F1) {           /* F1 long: straight back to the main screen */
             if (menu_editing)
                 menu_end_edit(false);
-            state = UI_MAIN;    /* any other key leaves */
+            state = UI_MAIN;
         } else if (code == KEY_TUNE_PUSH) {
             if (menu_editing)
                 menu_end_edit(false);
@@ -2991,24 +2991,24 @@ static void menu_key(int code, bool lng)
             else if (menu_cat >= 0)
                 menu_cat = -1;
             else
-                state = UI_MAIN;    /* any other key leaves */
+                state = UI_MAIN;
         }
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (menu_editing) {
         if (code == KEY_F1)
             menu_end_edit(false);
         else if (code == KEY_F4 || code == KEY_TUNE_PUSH)
             menu_end_edit(true);
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
-    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
+    if (code == KEY_F1) {
         if (menu_sub)
             menu_sub = NULL;
         else if (menu_cat >= 0)
             menu_cat = -1;
         else
-            state = UI_MAIN;    /* any other key leaves */
+            state = UI_MAIN;
     } else if (code == KEY_F4 || code == KEY_TUNE_PUSH) {
         menu_activate();
     }
@@ -3023,7 +3023,7 @@ static void open_debug(void)
 {
     dbg_sel = 0;
     state = UI_DEBUG;
-    panel_until = 0;    /* the dial turns the offset now, not the page */
+    panel_until = 0;
 }
 
 static void dbg_row(int i, char *v, size_t n, const char **label)
@@ -3046,7 +3046,7 @@ static void dbg_row(int i, char *v, size_t n, const char **label)
     case DBG_POS: snprintf(v, n, "%lu/%lu", (unsigned long)in.rx_pos, (unsigned long)in.tx_pos); break;
     case DBG_LOAD: {
         uint32_t avg, max;
-        audio_cpu_load(&avg, &max);     /* since the last call: one draw period */
+        audio_cpu_load(&avg, &max);
         snprintf(v, n, "%lu%% / %lu%%", (unsigned long)avg, (unsigned long)max);
         break;
     }
@@ -3115,13 +3115,13 @@ static void softkey(int k, bool lng)
 {
     int fn = soft_keys[keyset_of(cur()->mode)][key_page(0) * 4 + k];
     if (lng) {
-        panel_until = 0;                /* the dial turns the offset now, not the page */
+        panel_until = 0;
         switch (fn) {
         case FN_VER: open_debug(); break;
         case FN_QSK: open_edit(&set_qsk_time); break;
         case FN_FILT: toggle_nr(); break;
         case FN_NR: open_edit(&set_nr_level); break;
-        case FN_SQL:    /* level of the current mode */
+        case FN_SQL:
             sql_on ^= 1;
             popup(sql_on ? TR("SQL ON", "ПШ ВКЛ") : TR("SQL OFF", "ПШ ВЫКЛ"));
             if (settings_save_own() < 0)
@@ -3129,7 +3129,7 @@ static void softkey(int k, bool lng)
             break;
         default: break;
         }
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     panel_until = millis() + PANEL_MS;  /* stays open unless the key leaves the main screen */
     switch (fn) {
@@ -3142,7 +3142,7 @@ static void softkey(int k, bool lng)
     case FN_AB:
         wp.cur_vfo = !wp.cur_vfo;
         if (!memory_mode())
-            apply_all();    /* HF filters, LO, demodulator */
+            apply_all();
         break;
     case FN_MW: open_mw(); break;
     case FN_MC: open_mc(); break;
@@ -3183,13 +3183,13 @@ static void softkey(int k, bool lng)
     case FN_SETT: open_menu(); break;
     case FN_RIT:
         offset_toggle(&rit_on);
-        apply_freq();                   /* LO again; TX-safe (same frequency, no routing) */
+        apply_freq();
         panel_until = 0;                /* the dial turns the offset now, not the page */
         break;
     case FN_XIT:
         offset_toggle(&xit_on);
-        apply_freq();                   /* LO again; TX-safe (same frequency, no routing) */
-        panel_until = 0;                /* the dial turns the offset now, not the page */
+        apply_freq();
+        panel_until = 0;
         break;
     case FN_NR: toggle_nr(); break;
     case FN_AGC: open_edit(&set_agc); break;
@@ -3198,14 +3198,14 @@ static void softkey(int k, bool lng)
     case FN_LCUT: open_edit(&set_low_cut); break;
     case FN_DEC: open_edit(&set_cw_dec); break;
     case FN_MSG:
-        menu_back = false;              /* opened from the soft key, not from the menu */
+        menu_back = false;
         state = UI_MSG;
         break;
     case FN_BCN: beacon_toggle(); break;
     default: break;
     }
     if (state != UI_MAIN)
-        panel_until = 0;                /* the dial turns the offset now, not the page */
+        panel_until = 0;
 }
 
 /* Right part of the second line in memory mode / MW / MC. */
@@ -3254,7 +3254,7 @@ static void fm_enter(void)
         wp.fm_freq = FM_MIN;
     state = UI_FM;
     wp.flags |= WP_FLAG_FM;
-    panel_until = 0;    /* the dial turns the offset now, not the page */
+    panel_until = 0;
     fm_seek_dir = 0;
     fm_mute(wp.volume == 0);
     delay_ms(100);
@@ -3266,8 +3266,8 @@ static void fm_exit(void)
     fm_mute(true);
     if (fm_channels_changed && settings_save_fm_channels() == 0)
         fm_channels_changed = false;
-    delay_ms(50);                       /* key scans only run since the tick hook was set */
-    state = UI_MAIN;    /* any other key leaves */
+    delay_ms(50);
+    state = UI_MAIN;
     wp.flags &= ~WP_FLAG_FM;
     codec_hpr_gain(0);                  /* init value */
     apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
@@ -3285,7 +3285,7 @@ static void fm_seek_start(int dir)
 static void fm_seek_poll(uint32_t now)
 {
     if (!fm_seek_dir || (int32_t)(now - fm_seek_at) < 0)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     if (fm_seek_level) {
         bool found = fm_level() > 9;
         fm_mark(wp.fm_freq, found);
@@ -3294,13 +3294,13 @@ static void fm_seek_poll(uint32_t now)
             fm_seek_dir = 0;
         fm_seek_at = now + 50;
         dirty = true;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     uint32_t f = wp.fm_freq + fm_seek_dir * (int32_t)FM_STEP;
     if (f < FM_MIN || f > FM_MAX) {     /* band edge: stop */
         fm_seek_dir = 0;
         dirty = true;
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     fm_tune(f);
     fm_seek_level = true;
@@ -3315,14 +3315,14 @@ static void fm_channel_step(int dir)
         i = i < 0 ? NUM_FM_CHANNELS - 1 : i >= NUM_FM_CHANNELS ? 0 : i;
         if (fm_channels[i] == 0xAA) {
             fm_tune(FM_MIN + i * FM_STEP);
-            return;                     /* stock ignores the dial while seeking */
+            return;
         }
     }
 }
 
 static void fm_key(int code)
 {
-    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
+    if (code == KEY_F1) {
         fm_exit();
     } else if (code == KEY_VOL_PUSH) {
         wp.flags ^= 0x80;
@@ -3362,7 +3362,7 @@ static void draw_band_label(const vfo_t *v, bool line2)
     char t[16];
     int seg = band_label ? bandplan_find(v->freq) : -1;
     if (seg < 0)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     bandplan_label(seg, ui_lang, t, sizeof t);
     if (bandplan_is_cb(v->freq)) {
         int ch = bandplan_cb_channel(v->freq);
@@ -3381,7 +3381,7 @@ static void draw_band_label(const vfo_t *v, bool line2)
             continue;
         if (right - w >= icon[i].x + icon[i].w + 2) {
             lcd_text_f(&font8, right - w, 1, t, false);
-            return;                     /* stock ignores the dial while seeking */
+            return;
         }
         right = icon[i].x - 2;
     }
@@ -3450,43 +3450,43 @@ static void draw(void)
     if (state == UI_FM) {
         draw_fm();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_VER) {
         draw_version();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
 
     if (state == UI_MENU) {
         draw_menu();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_DEBUG) {
         draw_debug();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_ADC) {
         draw_adc();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_EMERG) {
         draw_emerg();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_TXCAL) {
         draw_txcal();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_CSN) {
         draw_csn(blink);
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
     if (state == UI_KEYS || state == UI_MSG) {
         if (state == UI_KEYS)
@@ -3494,7 +3494,7 @@ static void draw(void)
         else
             draw_msg_list();
         lcd_flush();
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
 
     /* Split TX (stock 0x08033400): the TX VFO takes over the main line. */
@@ -3532,7 +3532,7 @@ static void draw(void)
         lcd_text_f(&font8, 3, 31, ml, false);
     } else if (cwd) {
         draw_cwdec(rit ? draw_rit(true) : 3);
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         if (disp_mode != 2 && !(rit && memory_mode())) {
             lcd_text_f(&font8, 3, 31, vi ? "A " : "B ", false);
             fmt_freq(s, wp.vfo[!vi].freq);
@@ -3548,7 +3548,7 @@ static void draw(void)
         draw_channel_tag("MW", dlg_ch, blink);
         if (!MEM_VALID(memories[dlg_ch]))
             lcd_bitmap(&icon_e, 99, 33);
-        draw_mw_mc_labels(false);    /* QUIT · · SAVE (stock 0x08038c8c) */
+        draw_mw_mc_labels(false);
         break;
     case UI_MC:
         draw_channel_tag("MC", dlg_ch, blink);
@@ -3579,13 +3579,13 @@ static void draw(void)
                 waterfall_draw(50, 14);
                 draw_center_tick(37);
                 draw_passband();
-            } else {    /* three lines of 21 characters, then a cursor */
+            } else {
                 draw_smeter_at(line2 ? 42 : 31);
                 draw_scope(63, line2 ? 15 : 26);
             }
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             if (disp_mode == 0)
-                draw_smeter();    /* own: the squelch arrow moves while editing */
+                draw_smeter();
             draw_scope(63, disp_mode == 0 ? 15 : 22);
         }
         if (state == UI_MSGBOX)
@@ -3598,26 +3598,26 @@ static void draw(void)
 /* MW / MC dialogs: F1 quits, F4 saves / clears. */
 static void dialog_key(int code)
 {
-    if (code == KEY_F1) {    /* F1 long: straight back to the main screen */
-        state = UI_MAIN;                /* any other key leaves */
+    if (code == KEY_F1) {
+        state = UI_MAIN;
     } else if (code == KEY_F4 && state == UI_MW) {
         vfo_t rec = *cur();
         rec.flags = (rec.flags & 0x00FF) | 0xAA00;
-        state = UI_MAIN;                /* any other key leaves */
+        state = UI_MAIN;
         if (settings_write_memory(dlg_ch, &rec) < 0)
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
     } else if (code == KEY_F4 && state == UI_MC) {
         vfo_t rec = memories[dlg_ch];
         rec.flags &= 0x00FF;                    /* drop the 0xAA marker */
-        state = UI_MAIN;                /* any other key leaves */
+        state = UI_MAIN;
         if (settings_write_memory(dlg_ch, &rec) < 0) {
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
         } else if (memory_mode()) {
             int ch = memory_find(dlg_ch, 1);
             if (ch < 0) {
                 wp.flags &= ~WP_FLAG_MEMORY;
-                apply_all();    /* HF filters, LO, demodulator */
-            } else {    /* three lines of 21 characters, then a cursor */
+                apply_all();
+            } else {
                 memory_recall(ch);
             }
         }
@@ -3630,36 +3630,36 @@ static void handle_key(int ev)
     bool lng = ev & KEY_LONG;
 
     if (state == UI_MAIN && (scan_on || scan_paused) && !lng) {
-        if (code == KEY_F1) {           /* F1 long: straight back to the main screen */
-            scan_stop();    /* any other key leaves the scan screen */
-            return;                     /* stock ignores the dial while seeking */
+        if (code == KEY_F1) {
+            scan_stop();
+            return;
         }
         if (code == KEY_F2) {
             if (scan_paused)
                 scan_start(true);
-            return;                     /* stock ignores the dial while seeking */
+            return;
         }
         if (code == KEY_F3) {
             if (scan_on) {
                 scan_next(millis());
                 scan_skip = true;
             }
-            return;                     /* stock ignores the dial while seeking */
+            return;
         }
         if (code == KEY_F4) {
             scan_store();
-            return;                     /* stock ignores the dial while seeking */
+            return;
         }
     }
 
     if (state == UI_FM) {
         fm_key(code);
     } else if (state == UI_VER && lng && code == KEY_F4) {
-        menu_back = false;              /* opened from the soft key, not from the menu */
+        menu_back = false;
         open_debug();                   /* hidden: hold F4 in VERSION (or the VER soft key) */
     } else if (state == UI_VER || state == UI_MSGBOX) {
         state = state == UI_VER && menu_back ? UI_MENU : UI_MAIN;
-        menu_back = false;              /* opened from the soft key, not from the menu */
+        menu_back = false;
     } else if (state == UI_MENU) {
         menu_key(code, lng);
     } else if (state == UI_DEBUG) {
@@ -3680,7 +3680,7 @@ static void handle_key(int ev)
         msg_key(code, lng);
     } else if (state == UI_ADC) {
         if (!lng)
-            state = UI_MAIN;    /* any other key leaves */
+            state = UI_MAIN;
     } else if (state == UI_EMERG) {
         if (!lng && code == KEY_TUNE_PUSH) {
             const emerg_t *e = &emerg_tab[em_sel];
@@ -3688,12 +3688,12 @@ static void handle_key(int ev)
                 wp.flags &= ~WP_FLAG_MEMORY;
             cur()->freq = e->hz;
             radio_set_mode(e->mode);
-            apply_all();    /* HF filters, LO, demodulator */
-            state = UI_MAIN;    /* any other key leaves */
-            menu_back = false;    /* opened from the soft key, not from the menu */
+            apply_all();
+            state = UI_MAIN;
+            menu_back = false;
         } else if (!lng && (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4)) {
             state = menu_back ? UI_MENU : UI_MAIN;
-            menu_back = false;    /* opened from the soft key, not from the menu */
+            menu_back = false;
         }
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
@@ -3704,7 +3704,7 @@ static void handle_key(int ev)
         if (lng) {
             cur()->flags ^= 1;
             apply_preamp();
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             int m = cur()->mode;
             do
                 m = (m + 1) % MODE_COUNT;
@@ -3719,13 +3719,13 @@ static void handle_key(int ev)
                 step_set(p < 0 ? STEP_10MHZ : p > STEP_10MHZ ? 0 : p);
         } else if (memory_mode()) {
             memory_step(dir);
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             band_step(dir);
         }
     } else if (code == KEY_VOL_PUSH) {
         if (lng) {
             open_menu();                /* own: hold the volume push 1 s = SETTINGS menu */
-        } else {    /* three lines of 21 characters, then a cursor */
+        } else {
             wp.flags ^= 0x80;
             apply_pb0();
         }
@@ -3735,22 +3735,22 @@ static void handle_key(int ev)
                 offset_off();
             else
                 offset_toggle(&rit_on);
-            apply_freq();    /* LO again; TX-safe (same frequency, no routing) */
+            apply_freq();
         } else if (offset_on()) {
             rit_hz = 0;
-            apply_freq();    /* LO again; TX-safe (same frequency, no routing) */
-        } else {    /* three lines of 21 characters, then a cursor */
+            apply_freq();
+        } else {
             int p = step_pos();
             step_set(p == STEP_1HZ || p > STEP_100KHZ ? STEP_100KHZ : p - 1);
         }
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
         bool open = panel_until && millis() < panel_until;
-        panel_until = millis() + PANEL_MS;    /* stays open unless the key leaves the main screen */
+        panel_until = millis() + PANEL_MS;
         wp.page = key_page(0);          /* the set of this mode may have other pages */
         if (open)
             softkey(code == KEY_F1 ? 0 : code == KEY_F2 ? 1 : code == KEY_F3 ? 2 : 3, lng);
-    } else {                            /* three lines of 21 characters, then a cursor */
-        return;                         /* stock: only QUIT and PB0 while seeking */
+    } else {
+        return;
     }
     dirty = true;
 }
@@ -3782,7 +3782,7 @@ static void tune(int d, uint32_t now)
         dbg_sel = c < 0 ? 0 : c >= DBG_ROWS ? DBG_ROWS - 1 : c;
     } else if (state == UI_TXCAL) {
         if (cal_confirm)
-            return;                     /* stock ignores the dial while seeking */
+            return;
         if (cal_edit)
             cal_dial(d);
         else
@@ -3817,11 +3817,11 @@ static void tune(int d, uint32_t now)
         wp.page = key_page(d > 0 ? 1 : -1);
         panel_until = now + PANEL_MS;
     } else if (wp.flags & WP_FLAG_LOCK) {
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     } else if (offset_on()) {
         int32_t r = rit_hz + d * RIT_STEP;
         rit_hz = r < -RIT_MAX ? -RIT_MAX : r > RIT_MAX ? RIT_MAX : r;
-        apply_freq();                   /* LO again; TX-safe (same frequency, no routing) */
+        apply_freq();
     } else if (memory_mode()) {
         memory_step(d > 0 ? 1 : -1);
     } else if (!(wp.flags & WP_FLAG_FULLBAND) && bandplan_is_cb(cur()->freq)) {
@@ -3831,9 +3831,9 @@ static void tune(int d, uint32_t now)
         uint32_t from = cur()->freq;
         radio_set_freq(bandplan_cb_freq(ch));
         int m = auto_mode_for(from, cur()->freq, cur()->mode);
-        if (m != cur()->mode && !txing)         /* a mode change would reroute the codec in TX */
+        if (m != cur()->mode && !txing)
             radio_set_mode(m);
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         int64_t f = (int64_t)cur()->freq + (int64_t)d * step_hz();
         uint32_t from = cur()->freq;
         radio_set_freq(f < (int64_t)F_MIN ? F_MIN : (uint32_t)f);
@@ -3859,7 +3859,7 @@ void radio_poll(void)
     }
 
     if (state == UI_MSGBOX && now >= msgbox_until)
-        state = UI_MAIN;                /* any other key leaves */
+        state = UI_MAIN;
 
     if (vol_retry && (int32_t)(now - vol_retry_at) >= 0) {
         vol_retry = false;
@@ -3869,7 +3869,7 @@ void radio_poll(void)
     int d = input_encoder_delta(ENC_TUNE);
     if (d) {
         if (scan_on || scan_paused)
-            scan_stop();    /* any other key leaves the scan screen */
+            scan_stop();
         tune(d, now);
     }
 
@@ -3877,7 +3877,7 @@ void radio_poll(void)
     if (d) {
         int v = wp.volume + d;
         wp.volume = v < 0 ? 0 : v > 46 ? 46 : v;
-        apply_volume();                 /* sets vol_retry again if the write failed */
+        apply_volume();
         dirty = true;
     }
 
@@ -3891,14 +3891,14 @@ void radio_poll(void)
             ptt_state = ptt_raw;
             ptt_since = 0;
         }
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         ptt_since = 0;
     }
     static uint32_t ext_since;
     if (GPIOC->ODR & (1u << 5)) {
         ext_ptt = false;
         ext_since = 0;
-    } else {                            /* three lines of 21 characters, then a cursor */
+    } else {
         bool ext_raw = input_raw_misc() & 4;
         if (ext_raw == ext_ptt)
             ext_since = 0;
@@ -3911,7 +3911,7 @@ void radio_poll(void)
     }
     bool want_tx = ptt_state || cat_ptt() || ext_ptt;
     if (want_tx && (scan_on || scan_paused))
-        scan_stop();    /* any other key leaves the scan screen */
+        scan_stop();
     int m = cur()->mode;
     bool cw = m == MODE_CW || m == MODE_CWR;
     keyer_enable(cw && state == UI_MAIN);
@@ -3925,7 +3925,7 @@ void radio_poll(void)
             if (radio_tx_start(AUDIO_TX_CARRIER, -1) == 0)
                 keyer_set_ready(true);
             else
-                msg_stop();    /* own: PTT takes over from a message / the beacon */
+                msg_stop();
         } else if (txing && !want_tx && !keyer_active() && !keyer_sending()) {
             keyer_set_ready(false);
             radio_tx_stop();
@@ -3949,7 +3949,7 @@ void radio_poll(void)
     int ev;
     while ((ev = input_key_event()) >= 0) {
         if (beacon_on || keyer_sending()) {     /* any key stops a message / the beacon */
-            msg_stop();                 /* own: PTT takes over from a message / the beacon */
+            msg_stop();
             dirty = true;
             continue;
         }
@@ -3973,7 +3973,7 @@ void radio_poll(void)
             last_draw = now;
             draw();
         }
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     }
 
     float mlo, mhi;
@@ -3994,7 +3994,7 @@ void radio_poll(void)
 void radio_cat_syscal(void)
 {
     if (txing || state != UI_MAIN)
-        return;                         /* stock: only QUIT and PB0 while seeking */
+        return;
     open_menu_at(MENU_CAT_CAL);
     dirty = true;
 }
