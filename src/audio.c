@@ -748,12 +748,14 @@ static void notch_design(notch_t *n, float hz, float q)
     float cw = cosf(w0), sw = sinf(w0);
     float alpha = sw / (2.0f * q);
     float a0 = 1.0f + alpha;
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
     n->b0 = 1.0f / a0;
     n->b1 = -2.0f * cw / a0;
     n->b2 = 1.0f / a0;
     n->a1 = -2.0f * cw / a0;
     n->a2 = (1.0f - alpha) / a0;
     n->x1 = n->x2 = n->y1 = n->y2 = 0;
+    __enable_irq();
 }
 
 /* One RBJ band-stop step (bq_run is the CW band-pass already). */
