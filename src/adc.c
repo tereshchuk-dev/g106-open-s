@@ -38,9 +38,9 @@ void adc_init(void)
 uint16_t adc_read(int ch)
 {
     ADC1_SQR3 = (uint32_t)ch;
-    ADC1_SR &= ~2u;                         /* clear EOC */
+    ADC1_SR = 0;                            /* clear EOC and OVR */
     ADC1_CR2 |= (1u << 30);                 /* SWSTART */
-    for (uint32_t i = 0; i < 100000u; i++)
+    for (uint32_t i = 0; i < 20000u; i++)
         if (ADC1_SR & 2u)
             return (uint16_t)ADC1_DR;
     return 0xFFFFu;
