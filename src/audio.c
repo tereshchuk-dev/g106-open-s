@@ -782,8 +782,8 @@ void audio_set_nb(int level)
 /* Request from radio.c (main loop): build the coefficients here. */
 void audio_set_notch(int on, int hz, int q)
 {
-    if (hz < NOTCH_HZ_MIN)
-        hz = NOTCH_HZ_MIN;
+    if (hz < NOTCH_HZ_LO)
+        hz = NOTCH_HZ_LO;
     if (hz > NOTCH_HZ_MAX)
         hz = NOTCH_HZ_MAX;
     if (q < NOTCH_Q_MIN)

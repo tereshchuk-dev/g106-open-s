@@ -104,7 +104,8 @@ void audio_set_cw_filter(float tone_hz, float bw_hz);
 void audio_cwdec_enable(bool on);
 int audio_cwdec_read(float *p, int max);
 void audio_set_nr(int level);
-#define NOTCH_HZ_MIN 100
+#define NOTCH_HZ_LO  20      /* DSP floor: mains hum 50/60 Hz лежит ниже диапазона настройки NOTCH_HZ_MIN */
+#define NOTCH_HZ_MIN 100      /* настройка: set_notch_hz и audio_auto_tune */
 #define NOTCH_HZ_MAX 3000
 #define NOTCH_Q_MIN  10
 #define NOTCH_Q_MAX  50

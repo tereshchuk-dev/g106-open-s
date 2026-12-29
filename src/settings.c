@@ -723,7 +723,7 @@ int settings_load(void)
             scan_band = own.scan_band < bandscan_count() ? own.scan_band : 3;
         if (v31) {
             uint8_t nm = own.n_mode;
-            notch_mode = nm < NOTCH_AUTO ? nm : NOTCH_OFF;
+            notch_mode = nm <= NOTCH_AUTO ? nm : NOTCH_OFF;
         } else {
             bool n_man = v25 && ((own.notch >> 7) & 1);
             bool n_auto = v29 && (own.pad_n & 1);
