@@ -3632,11 +3632,11 @@ static void draw_adc(void)
 {
     char t[28];
     float vr = (float)adc_rawvref;
-    float v3 = vr > 0.0f ? 1.21f * (float)adc_raw3 / vr : 0.0f;
+    uint32_t mv = vr > 0.0f ? (uint32_t)(1210.0f * (float)adc_raw3 / vr + 0.5f) : 0;
 
     lcd_clear();
     draw_list_title(TR("ADC", "АЦП"), 0, 0);
-    snprintf(t, sizeof t, "PA3  %u  %.2fV", (unsigned)adc_raw3, (double)v3);
+    snprintf(t, sizeof t, "PA3  %u  %u.%02uV", (unsigned)adc_raw3, (unsigned)(mv / 1000), (unsigned)(mv % 1000) / 10);
     lcd_text_f(&font8, 4, 12 + 9 * 0, t, false);
     snprintf(t, sizeof t, "VREF %u", (unsigned)adc_rawvref);
     lcd_text_f(&font8, 4, 12 + 9 * 1, t, false);
