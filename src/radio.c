@@ -3560,7 +3560,7 @@ static void draw(void)
     bool rit = offset_on() && state != UI_MW && state != UI_MC;
     char ml[24];
     bool sending = state == UI_MAIN && msg_line(ml, sizeof ml);
-    if (popup_until && now < popup_until) {
+    if (popup_until && (int32_t)(now - popup_until) < 0) {
         lcd_text_f(&font8, 3, 31, popup_text, false);
     } else if (sending) {
         lcd_text_f(&font8, 3, 31, ml, false);
@@ -3602,10 +3602,10 @@ static void draw(void)
         }
         if (memory_mode())
             draw_channel_tag("MEMO", wp.mem_ch, true);
-        if (panel_until && now < panel_until) {
+        if (panel_until && (int32_t)(now - panel_until) < 0) {
             draw_panel();
         } else if (disp_mode == 2) {
-            bool line2 = (popup_until && now < popup_until) || cwd || rit || sending || memory_mode();
+            bool line2 = (popup_until && (int32_t)(now - popup_until) < 0) || cwd || rit || sending || memory_mode();
             if (waterfall && !line2) {
                 /* Own: waterfall takes the 14-row strip under the scope, S-meter at y 31. */
                 draw_smeter_at(31);
@@ -3778,7 +3778,7 @@ static void handle_key(int ev)
             step_set(p == STEP_1HZ || p > STEP_100KHZ ? STEP_100KHZ : p - 1);
         }
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
-        bool open = panel_until && millis() < panel_until;
+        bool open = panel_until && (int32_t)(millis() - panel_until) < 0;
         panel_until = millis() + PANEL_MS;
         wp.page = key_page(0);          /* the set of this mode may have other pages */
         if (open)
@@ -3847,7 +3847,7 @@ static void tune(int d, uint32_t now)
         int ch = memory_find(wrap_ch(dlg_ch + d), d);
         if (ch >= 0)
             dlg_ch = ch;
-    } else if (panel_until && now < panel_until) {
+    } else if (panel_until && (int32_t)(now - panel_until) < 0) {
         wp.page = key_page(d > 0 ? 1 : -1);
         panel_until = now + PANEL_MS;
     } else if (wp.flags & WP_FLAG_LOCK) {
@@ -3892,7 +3892,7 @@ void radio_poll(void)
         adc_rawvbat = adc_read(18);
     }
 
-    if (state == UI_MSGBOX && now >= msgbox_until)
+    if (state == UI_MSGBOX && (int32_t)(now - msgbox_until) >= 0)
         state = UI_MAIN;
 
     if (vol_retry && (int32_t)(now - vol_retry_at) >= 0) {
