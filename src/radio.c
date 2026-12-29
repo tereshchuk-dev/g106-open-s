@@ -1280,6 +1280,7 @@ static void draw_passband(void)
     int32_t a = (int32_t)(lof - half), b = (int32_t)(lof + half);
     for (int32_t f = (a + step - 1) / step * step; f <= b; f += step) {
         int x = band_x((float)(f - lof), zoom);
+        if (x < lw || x >= 128 - rw) continue;
         lcd_pixel(x, 63, true);
         lcd_pixel(x, 62, true);
     }
