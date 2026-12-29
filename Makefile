@@ -27,7 +27,7 @@ LDFLAGS  := $(ARCH) -T ld/g106_app.ld -nostartfiles --specs=nano.specs --specs=n
             -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
 LDLIBS   := -lm
 
-.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb test-emerg test-hum test-smeter FORCE
+.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr test-nb bench-nr test-cessb test-tx test-cb test-emerg test-hum test-smeter test-auto FORCE
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).xgf
 
@@ -114,6 +114,11 @@ test-hum: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra tools/hum_test.c -lm -o $(BUILD)/hum_test
 	$(BUILD)/hum_test
 
+# Host test of the automatic notch peak detector (src/autonotch.c): spectra, stability, release.
+test-auto: | $(BUILD)
+	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/auto_notch_test.c src/autonotch.c -lm -o $(BUILD)/auto_test
+	$(BUILD)/auto_test
+
 # Host test of the controlled envelope SSB stage (envelope peak, power gain, spectrum, delay).
 test-cessb: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cessb_test.c src/cessb.c -lm -o $(BUILD)/cessb_test
@@ -131,7 +136,7 @@ test-emerg: | $(BUILD)
 
 # Host test of the S-meter level (src/spectrum.c): carriers, noise, neighbours, calibration.
 test-smeter: | $(BUILD)
-	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/smeter_test.c src/spectrum.c -lm -o $(BUILD)/smeter_test
+	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/smeter_test.c src/spectrum.c src/autonotch.c -lm -o $(BUILD)/smeter_test
 	$(BUILD)/smeter_test
 
 # The real SSB voice TX chain of src/audio.c (mic -> I/Q), M4 build under qemu-arm.

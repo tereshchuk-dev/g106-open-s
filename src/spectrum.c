@@ -1,6 +1,7 @@
 /* Spectrum scope and FFT-based S-meter. */
 #include <math.h>
 #include "audio.h"
+#include "autonotch.h"
 #include "settings.h"
 #include "spectrum.h"
 
@@ -17,6 +18,7 @@ static uint16_t cols[SCOPE_COLS];
 static float ref_db = -100.0f;          /* stock 0x10000098 */
 static float dbm = -140.0f;
 static uint32_t nan_frames;
+static auto_notch_t an;                 /* automatic notch detector state */
 
 #define BIN_HZ   (48000.0f / N)
 #define HANN_ENBW 1.5f
@@ -113,6 +115,18 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, fl
     }
     if (!tx)
         spec[N / 2] = 0.5f * (spec[N / 2 - 1] + spec[N / 2 + 1]);
+
+    bool ssb = (mode == MODE_USB || mode == MODE_UD || mode == MODE_LSB || mode == MODE_LD);
+    if (!tx && auto_notch && ssb) {
+        int sign = (mode == MODE_LSB || mode == MODE_LD) ? -1 : 1;
+        float f = auto_notch_feed(&an, spec, N, sign);
+        if (f > 0.0f)
+            audio_auto_tune(f);
+        else if (f < 0.0f)
+            audio_auto_clear();
+    } else {
+        an = (auto_notch_t){0};
+    }
     audio_spectrum_capture(frame, N);           /* re-arm while we draw */
 
     if (tx) {

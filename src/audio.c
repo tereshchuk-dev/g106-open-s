@@ -735,10 +735,11 @@ static eq_t rx_eq[3], eq[3];
 static volatile bool rx_eq_flat = true, eq_flat = true;
 
 /* Own notch: RBJ band-stop biquad at FS2, one instance in every RX mode.
- * nt_bq = manual notch, hum_bq = automatic 50 Hz mains hum notch. */
+ * nt_bq = manual notch, hum_bq = automatic 50 Hz mains hum notch, auto_bq = auto notch (SSB). */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } notch_t;
-static notch_t nt_bq, hum_bq;
+static notch_t nt_bq, hum_bq, auto_bq;
 static volatile bool nt_on, hum_on;
+static volatile bool auto_on, auto_armed;
 
 /* RBJ band-stop coefficients + state reset. */
 static void notch_design(notch_t *n, float hz, float q)
@@ -766,6 +767,7 @@ static float nt_run(notch_t *n, float x)
 
 static float notch_run(float x) { return nt_run(&nt_bq, x); }
 static float hum_run(float x)   { return hum_on ? nt_run(&hum_bq, x) : x; }
+static float auto_run(float x)  { return (auto_on && auto_armed) ? nt_run(&auto_bq, x) : x; }
 
 /* Own impulse noise blanker: level from radio.c (main loop). */
 void audio_set_nb(int level)
@@ -801,6 +803,29 @@ void audio_set_hum(int on)
         designed = true;
     }
     hum_on = on;
+}
+
+/* Automatic notch (SSB only): Q 20 biquad, frequency from the spectrum detector. */
+void audio_set_auto(int on)
+{
+    auto_on = on;
+    if (!on)
+        auto_armed = false;
+}
+
+void audio_auto_tune(float hz)
+{
+    if (hz < (float)NOTCH_HZ_MIN)
+        hz = (float)NOTCH_HZ_MIN;
+    if (hz > (float)NOTCH_HZ_MAX)
+        hz = (float)NOTCH_HZ_MAX;
+    notch_design(&auto_bq, hz, 20.0f);
+    auto_armed = true;
+}
+
+void audio_auto_clear(void)
+{
+    auto_armed = false;
 }
 
 static float eq_run(eq_t *f, float x)
@@ -843,6 +868,7 @@ static float demod12(audio_mode_t m, float i, float q)
         if (nt_on)
             y = notch_run(y);
         y = hum_run(y);
+        y = auto_run(y);
         return agc(rx_eq_apply(hp_run(hp_rx, y))) * sql_step();
     }
     case AUDIO_CW:
@@ -1573,6 +1599,7 @@ static void dsp_state_reset(void)
     cessb_reset();
     memset(&nt_bq, 0, sizeof nt_bq);
     memset(&hum_bq, 0, sizeof hum_bq);
+    memset(&auto_bq, 0, sizeof auto_bq);
     nb_reset(&nb);
     nb_set_level(&nb, nb_level);                /* settings from the main loop */
 }
@@ -1582,7 +1609,7 @@ static void dsp_check(void)
     const float v[] = {agc_db, agc_peak, agc_env, iqb_gain, iqb_phase, dc_i, dc_q, y12,
                        am_dc, tx_dc, alc_env, comp_env, cw_bq[1].y1, eq[2].y1, fm_de, sql_gain,
                        fm_phase, cwd_acc, hp_rx[1].y1, hp_tx[1].y1, rx_eq[2].y1, am_lp5[4].y1, am_cg, am_lim.g,
-                       fm_pre_y, nfm_lp[1].y1, nt_bq.y1, hum_bq.y1};
+                       fm_pre_y, nfm_lp[1].y1, nt_bq.y1, hum_bq.y1, auto_bq.y1};
     for (unsigned k = 0; k < sizeof v / sizeof v[0]; k++)
         if (!isfinite(v[k])) {
             if (!dsp_fault)

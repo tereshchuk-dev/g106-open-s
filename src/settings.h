@@ -162,6 +162,8 @@ extern uint8_t notch_on, notch_q, nb_on, nb_level;
 extern int16_t notch_hz;
 /* Own: automatic 50 Hz mains hum notch (own block v28, default on). */
 extern uint8_t hum_notch;
+/* Own: automatic notch (own block v29, default off). */
+extern uint8_t auto_notch;
 
 #define SCAN_DWELL_MIN 200
 #define SCAN_DWELL_MAX 2000
