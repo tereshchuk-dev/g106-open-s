@@ -20,8 +20,8 @@ void waterfall_poll(uint32_t now_ms)
     }
 }
 
-#define WF_FLOOR 10
-#define WF_STEP  5
+#define WF_FLOOR 6
+#define WF_STEP  4
 
 void waterfall_draw(int y0, int h)
 {

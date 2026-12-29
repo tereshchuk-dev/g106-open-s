@@ -1312,15 +1312,92 @@ static int scope_marker_x(void)
     return 63 + (cur()->mode == MODE_CW ? off : cur()->mode == MODE_CWR ? -off : 0);
 }
 
-/* Own: persistent centre tick for the BIG SCOPE + waterfall layout — check mark (5/3/1 px in the
- * top 3 spectrum rows) plus a bar down through the spectrum and the waterfall to y 63. */
-static void draw_center_tick(int top, int bottom)
+/* Own: top centre tick for the BIG SCOPE + waterfall layout — check mark (5/3/1 px in the
+ * top 3 spectrum rows). */
+static void draw_center_tick(int top)
 {
     int m = scope_marker_x();
     lcd_hline(m - 2, m + 2, top, true);
     lcd_hline(m - 1, m + 1, top + 1, true);
     lcd_pixel(m, top + 2, true);
-    lcd_fill(m, top + 4, m, bottom, true);
+}
+
+static int band_x(float hz, float zoom)
+{
+    float v = 63.5f + hz * zoom / 375.0f;
+    if (v < 0) return 0;
+    if (v > 127) return 127;
+    return (int)(v + 0.5f);
+}
+
+static void audio_band(float *lo, float *hi)   /* полоса приёма по звуковому фильтру, Гц от ГПЧ */
+{
+    int m = cur()->mode, fg = filt_group(m);
+    if (fg < 0) {
+        static const int cw_bw[3] = {50, 250, 500};
+        float w = (float)cw_bw[stock_settings.cw_filter];
+        if (w < 100) w = 100;
+        float c = m == MODE_CW ? (float)stock_settings.cw_tone : -(float)stock_settings.cw_tone;
+        float a = c - 0.5f * w, b = c + 0.5f * w;
+        if (a < 50) a = 50;
+        if (m == MODE_CW) { *lo = a; *hi = b; } else { *lo = -b; *hi = -a; }
+        return;
+    }
+    float h = filt_hi[fg] * 100.0f;
+    if (m == MODE_AM) { *lo = -100 - h; *hi = -100 + h; return; }
+    if (m == MODE_NFM) { h += nfm_dev_hz[nfm_dev]; *lo = -100 - h; *hi = -100 + h; return; }
+    bool lsb = m == MODE_LSB || m == MODE_LD;
+    *lo = lsb ? -h : (float)low_cut_hz;
+    *hi = lsb ? -(float)low_cut_hz : h;
+}
+
+static void fmt_edge(char *b, size_t n, int32_t f)   /* 7.076.0 */
+{
+    int32_t f10 = (f + 50) / 100;
+    snprintf(b, n, "%d.%03d.%d", (int)(f10 / 10000), (int)((f10 % 10000) / 10), (int)(f10 % 10));
+}
+
+static void draw_passband(void)
+{
+    float zoom = scope_zoom / 10.0f;
+    float lo_hz, hi_hz;
+    audio_band(&lo_hz, &hi_hz);
+    int xl = band_x(lo_hz, zoom), xr = band_x(hi_hz, zoom);
+    if (xr - xl < 2) { int xm = (xl + xr) / 2; xl = xm - 1; xr = xm; if (xl < 0) { xl = 0; xr = 1; } if (xr > 127) { xr = 127; xl = 126; } }
+    lcd_hline(xl, xr, 50, true);
+    for (int y = 50; y < 64; y++) { lcd_pixel(xl, y, true); lcd_pixel(xr, y, true); }
+
+    int m = cur()->mode, v;
+    if (m == MODE_CW || m == MODE_CWR) { static const int cb[3] = {50, 250, 500}; v = cb[stock_settings.cw_filter]; }
+    else if (m == MODE_LSB || m == MODE_USB) v = filt_hi[FILT_SSB] * 100;
+    else if (m == MODE_LD || m == MODE_UD) v = filt_hi[FILT_DATA] * 100;
+    else if (m == MODE_AM) v = filt_hi[FILT_AM] * 100;
+    else v = filt_hi[FILT_NFM] * 100 + nfm_dev_hz[nfm_dev];
+    char s[8];
+    if (v < 1000) snprintf(s, sizeof s, "%d", v);
+    else if (v % 1000 == 0) snprintf(s, sizeof s, "%dk", v / 1000);
+    else snprintf(s, sizeof s, "%.1fk", v / 1000.0);
+    int bw = lcd_text_width(&font6, s);
+    int bx = xr + 3;
+    if (bx + bw > 98) bx = xl - 3 - bw;
+    if (bx < 29) bx = (xl + xr) / 2 - bw / 2;
+    if (bx < 0) bx = 0;
+    if (bx + bw > 128) bx = 128 - bw;
+    lcd_fill(bx, 58, bx + bw - 1, 63, false);
+    lcd_text_f(&font6, bx, 58, s, false);
+
+    int32_t lof = (int32_t)cur()->freq + lo_offset();
+    float half = 240000.0f / scope_zoom;             /* = 48000 / zoom / 2 */
+    float fl = (float)lof - half, fr = (float)lof + half;
+    char l[12], r[12];
+    fmt_edge(l, sizeof l, (int32_t)(fl >= 0 ? fl + 0.5f : fl - 0.5f));
+    fmt_edge(r, sizeof r, (int32_t)(fr >= 0 ? fr + 0.5f : fr - 0.5f));
+    int lw = lcd_text_width(&font6, l);
+    lcd_fill(0, 58, lw - 1, 63, false);
+    lcd_text_f(&font6, 0, 58, l, false);
+    int rw = lcd_text_width(&font6, r);
+    lcd_fill(128 - rw, 58, 127, 63, false);
+    lcd_text_f(&font6, 128 - rw, 58, r, false);
 }
 
 /* Stock scope 0x0802f4f0: columns smoothed 0.2 new + 0.8 old, filled from the bottom.
@@ -3677,7 +3754,8 @@ static void draw(void)
                 draw_smeter_at(31);
                 draw_scope(49, 12);
                 waterfall_draw(50, 14);
-                draw_center_tick(37, 63);
+                draw_center_tick(37);
+                draw_passband();
             } else {
                 draw_smeter_at(line2 ? 42 : 31);
                 draw_scope(63, line2 ? 15 : 26);
